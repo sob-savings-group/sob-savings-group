@@ -9,6 +9,7 @@
   const ctx = () => G.makeCtx(st.user);
   const roleLabel = (r) => (r === "Admin" ? "Super Admin" : r);
   const isStaff = () => st.user && st.user.role !== "Member";
+  const APP_STAMP = ((Array.from(document.scripts).map((x) => x.src).find((u) => /app\.bundle\.js\?v=/.test(u)) || "").split("?v=")[1] || "source");   // which build this page is running, shown on the statements so a screenshot says it
   const nameOf = (id) => ((st.db.members.find((m) => m.id === id)) || {}).name || id;
 
   /* Every write is a named command. Live: the SERVER runs it as the signed-in user (and may refuse). Demo: the same command table runs in memory. */
@@ -886,7 +887,7 @@ add("Pay from savings", G.can(c, "loan.repay") && loan.status === "Active" && !l
       sel("ye-per", "Layout", [["4", "4 statements to a page"], ["1", "1 statement to a page"]], f.per, (v) => { f.per = v; }),
       sel("ye-id", "SOB ID on the statement", [["yes", "Show the SOB ID"], ["no", "Hide the SOB ID"]], f.showId, (v) => { f.showId = v; }),
       h("div", { class: "row" }, h("button", { class: "primary", id: "ye-dl", onclick: act(async () => { const b = ye(); window.SOB.pdf.save(b.bytes, b.name); }, "PDF saved to your device.") }, "Download PDF"), h("button", { id: "ye-wa", onclick: act(async () => { const b = ye(); await sharePdf(b.bytes, b.name, "Final statements, Financial Year " + f.year + " - Sons of Bethel Savings Group"); }) }, "Share on WhatsApp"),
-        h("button", { id: "ye-print", onclick: () => printReport({ title: "Final statements FY" + f.year, printHTML: (m) => YE.render(st.db, f.year, Object.assign({ ids: f.who ? [f.who] : null, copies: f.copies === "both" ? ["member", "admin"] : [f.copies], perPage: Number(f.per), showId: f.showId !== "no" }, { toolbar: !!m.toolbar })) }, "Financial Year " + f.year) }, "Print")));
+        h("button", { id: "ye-print", onclick: () => printReport({ title: "Final statements FY" + f.year, printHTML: (m) => YE.render(st.db, f.year, Object.assign({ ids: f.who ? [f.who] : null, copies: f.copies === "both" ? ["member", "admin"] : [f.copies], perPage: Number(f.per), showId: f.showId !== "no" }, { toolbar: !!m.toolbar, stamp: APP_STAMP })) }, "Financial Year " + f.year) }, "Print")));
   }
   /* ---------- financial years: independent periods; only a recorded Balance Brought Forward opens a member's new year ---------- */
   function fyearsView() {

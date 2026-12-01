@@ -100,7 +100,7 @@
       for (let i = 0; i < small.length; i += 4) pages.push('<div class="pg">' + small.slice(i, i + 4).map((s) => slipHTML(s, cp, false, o.showId)).join("") + "</div>");
       large.forEach((s) => pages.push('<div class="pg one">' + slipHTML(s, cp, true, o.showId) + "</div>"));
     });
-    const bar = o.toolbar ? '<div class="bar"><b>Final statements - Financial Year ' + year + ": " + list.length + " members, " + pages.length + ' pages</b><button onclick="window.print()">Print / Save as PDF</button></div>' : "";
+    const bar = o.toolbar ? '<div class="bar"><b>Final statements - Financial Year ' + year + ": " + list.length + " members, " + pages.length + ' pages' + (o.stamp ? " &middot; app version " + esc(o.stamp) : "") + '</b><button onclick="window.print()">Print / Save as PDF</button></div>' : "";
     return "<!doctype html><html><head><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\"><title>Final statements FY" + year + "</title><style>" + CSS + "</style></head><body>" + bar + (pages.join("") || "<p>No members have entries in this financial year.</p>") + "</body></html>";
   }
   return { slip, all, render, pdfModel, QUARTER_ROWS };
