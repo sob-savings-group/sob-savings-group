@@ -152,7 +152,8 @@
       case "Loan Repayment": return t.viaSavings ? { savings: -amt, loan: amt, profit: 0, cashflow: 0 } : { savings: 0, loan: amt, profit: 0, cashflow: amt };   // viaSavings = settled from the member's own savings: no cash moves
       // Group-level movements: they change cash, never a member's savings.
       // (CONFIRMED by SOB: the UGX 5,000 annual subscription is group income, separate from member savings.)
-      case "Subscription":
+      case "Subscription": if (t.viaSavings) return { savings: -amt, loan: 0, profit: 0, cashflow: 0 };   // deducted from the member's savings at the share-out: group income, no cash moves
+      // falls through
       case "Income": return { savings: 0, loan: 0, profit: 0, cashflow: amt };
       case "Expense": return { savings: 0, loan: 0, profit: 0, cashflow: -amt };
       case "Share-Out": return { savings: -amt, loan: 0, profit: 0, cashflow: -amt };
@@ -1191,18 +1192,22 @@
 
   /* --- December share-out --- */
   function previewShareOut(db, year, asOf) {
+    year = Number(year);
     const rows = db.members.filter((m) => m.status !== "Inactive").map((m) => {
       const pos = L.memberPosition(db, m.id);
       const owing = L.activeLoans(db).filter((l) => l.memberId === m.id).reduce((a, l) => a + Math.max(0, L.loanOutstanding(l, db, asOf)), 0);
       const hasLoan = owing > 0;
       /* The outstanding guarantee is recognised FIRST: only what is genuinely available after it may be withdrawn; the committed part stays in the account. */
       const action = pos.savings <= 0 ? "NONE" : pos.withdrawable <= 0 ? "RETAIN_COMMITTED" : pos.committed > 0 ? "WITHDRAW_AVAILABLE" : "WITHDRAW_FULL";
-      return { memberId: m.id, name: m.name, savings: pos.savings, committed: pos.committed, available: pos.available, withdraw: pos.withdrawable, retained: pos.savings > 0 ? pos.savings - pos.withdrawable : 0,
+      /* THE ANNUAL SUBSCRIPTION: every active member owes it for the year, new members too. Whoever has not already paid it is charged at the share-out, taken from the savings they
+         are about to withdraw (never from savings committed to a guarantee, and never below zero). Whatever cannot be taken is shown as unpaid, never hidden. */
+      const subDue = subscriptionEntry(db, m.id, year) ? 0 : SUBSCRIPTION_AMOUNT, subTake = Math.min(subDue, Math.max(0, pos.withdrawable)), payout = Math.max(0, pos.withdrawable) - subTake;
+      return { memberId: m.id, name: m.name, savings: pos.savings, committed: pos.committed, available: pos.available, withdraw: payout, grossWithdraw: pos.withdrawable, subscriptionDue: subDue, subscriptionDeducted: subTake, subscriptionUnpaid: subDue - subTake, retained: pos.savings > 0 ? pos.savings - pos.withdrawable : 0,
         outstandingLoan: owing, eligibleForProfit: !hasLoan, savingsAction: action, guaranteeAtRisk: pos.committed, profit: "see Profit distribution" };
     });
-    const draws = rows.filter((r) => r.withdraw > 0 && r.savingsAction !== "NONE");
+    const draws = rows.filter((r) => r.withdraw > 0 && r.savingsAction !== "NONE"), subs = rows.filter((r) => r.subscriptionDeducted > 0);
     return { year: Number(year), rows,
-      totals: { withdrawable: draws.reduce((a, r) => a + r.withdraw, 0),
+      totals: { withdrawable: draws.reduce((a, r) => a + r.withdraw, 0), subscriptionsDeducted: subs.reduce((a, r) => a + r.subscriptionDeducted, 0), subscriptionsDeductedCount: subs.length, subscriptionsUnpaid: rows.reduce((a, r) => a + r.subscriptionUnpaid, 0), subscriptionsUnpaidCount: rows.filter((r) => r.subscriptionUnpaid > 0).length,
         withdrawableByLoanHolders: draws.filter((r) => r.outstandingLoan > 0).reduce((a, r) => a + r.withdraw, 0),
         committedRetained: rows.reduce((a, r) => a + r.retained, 0),
         guaranteesAtRisk: rows.filter((r) => r.committed > 0).length,
@@ -1218,8 +1223,16 @@
     if (date.slice(5, 7) !== "12" && !(o.force && o.reason)) throw new Error("OUTSIDE_DECEMBER: share-out is a December event (force requires a reason)");
     const pv = previewShareOut(db, year, date);
     const event = { id: G.uid("SHO"), year, date, executedBy: ctx.by, entries: [], profit: { status: "SEPARATE", note: "Profit is distributed only through the Chairperson-approved profit distribution" }, loanHolders: pv.rows.filter((r) => r.outstandingLoan > 0).map((r) => r.memberId) };
-    pv.rows.filter((r) => ["WITHDRAW_FULL", "WITHDRAW_AVAILABLE"].includes(r.savingsAction)).forEach((r) => {
-      const t = G.createEntry(db, ctx, { date, memberId: r.memberId, amount: r.withdraw, type: "Share-Out", purpose: "December share-out " + year + (r.retained ? " (UGX " + r.retained + " stays committed to guarantees)" : ""), shareOutId: event.id });
+    /* 1) the subscription, from the savings each member is about to withdraw; it is group income and it belongs to the year that is closing */
+    event.subscriptions = [];
+    pv.rows.filter((r) => r.subscriptionDeducted > 0).forEach((r) => {
+      const t = G.createEntry(db, ctx, { date, memberId: r.memberId, amount: r.subscriptionDeducted, type: "Subscription", viaSavings: true, deductedAtShareOut: true, forYear: year, purpose: "Annual subscription " + year + (r.subscriptionUnpaid ? " (part: UGX " + r.subscriptionUnpaid + " still unpaid)" : "") + " - deducted from savings at the share-out", shareOutId: event.id });
+      event.subscriptions.push({ memberId: r.memberId, amount: r.subscriptionDeducted, unpaid: r.subscriptionUnpaid, entryId: t.id });
+    });
+    event.subscriptionsUnpaid = pv.rows.filter((r) => r.subscriptionUnpaid > 0).map((r) => ({ memberId: r.memberId, unpaid: r.subscriptionUnpaid }));
+    /* 2) the share-out itself: what is left of the withdrawable savings */
+    pv.rows.filter((r) => r.withdraw > 0 && ["WITHDRAW_FULL", "WITHDRAW_AVAILABLE"].includes(r.savingsAction)).forEach((r) => {
+      const t = G.createEntry(db, ctx, { date, memberId: r.memberId, amount: r.withdraw, type: "Share-Out", purpose: "December share-out " + year + (r.subscriptionDeducted ? " (after the UGX " + r.subscriptionDeducted + " subscription)" : "") + (r.retained ? " (UGX " + r.retained + " stays committed to guarantees)" : ""), shareOutId: event.id });
       event.entries.push({ memberId: r.memberId, savingsWithdrawn: r.withdraw, committedRetained: r.retained, entryId: t.id });
     });
     event.retainedCommitted = pv.rows.filter((r) => r.retained > 0).map((r) => ({ memberId: r.memberId, retained: r.retained }));
@@ -1227,7 +1240,7 @@
     (db.shareOutEvents = db.shareOutEvents || []).push(event);
     Object.assign(cycle, { status: "Closed", closedDate: date, shareOutId: event.id });
     ensureCycle(db, year + 1, date); // the next financial year begins on the share-out day itself (entries other than the share-out belong to it); nothing is deleted
-    G.audit(db, ctx, "YearCycle", String(year), "Share-out executed and year closed", { status: "Open" }, { status: "Closed", totalWithdrawn: event.totalWithdrawn, loanHolders: event.loanHolders.length, committedRetained: pv.totals.committedRetained }, o.reason);
+    G.audit(db, ctx, "YearCycle", String(year), "Share-out executed and year closed", { status: "Open" }, { status: "Closed", totalWithdrawn: event.totalWithdrawn, subscriptionsDeducted: pv.totals.subscriptionsDeducted, subscriptionsUnpaid: pv.totals.subscriptionsUnpaidCount, loanHolders: event.loanHolders.length, committedRetained: pv.totals.committedRetained }, o.reason);
     return event;
   }
   function distributeProfit(db, ctx, a) { return P.distribute(db, ctx, a); }
@@ -1561,7 +1574,7 @@
   const P = {
     amount: ["The amount, e.g. UGX 50,000", "UGX 50,000"], date: ["The date, e.g. 28/11/2026", "28/11/2026"], ref: ["The reference or loan number", "LOAN-0001"], type: ["What was recorded, e.g. Savings", "Savings"], year: ["The year", "2026"],
     fee: ["The fee, e.g. UGX 1,000", "UGX 1,000"], reasonLine: ["The reason, with its lead-in; empty when none is given", " Reason: not enough savings."], paid: ["Amount paid since the last reminder, digits only", "50,000"],
-    amt: ["Amount still owed, digits only", "150,000"], dl: ["The repayment deadline, e.g. 24 Nov", "24 Nov"], tel: ["The Chairperson's phone number (from Automatic reminders)", "0700123456"]
+    name: ["The member's name", "Grace Nakato"], amt: ["Amount still owed, digits only", "150,000"], dl: ["The repayment deadline, e.g. 24 Nov", "24 Nov"], tel: ["The Chairperson's phone number (from Automatic reminders)", "0700123456"]
   };
   const SIGN = "Elder Pr. Kironde";
   /* key: [group, label, default text, placeholders it may use, placeholders that must stay in] */
@@ -1572,6 +1585,7 @@
     loanDeclined: ["Loans", "Loan not approved", "SOB: your loan application of {amount} was not approved.{reasonLine} Ref {ref}.", ["amount", "ref", "reasonLine"], ["amount"]],
     loanDisbursed: ["Loans", "Loan paid out", "SOB: loan {ref} of {amount} has been disbursed.", ["ref", "amount"], ["amount"]],
     repaymentReminder: ["Loans", "Balance reminder (single member)", "SOB: reminder - loan {ref} balance is {amount} as of {date}.", ["ref", "amount", "date"], ["amount"]],
+    welcome: ["Members", "Welcome to a new member", "Welcome to Sons of Bethel, {name}! Sign in to the SOB app with your SOB ID. Save regularly, grow together. God bless you.", ["name"], []],
     shareOut: ["Year end", "Share-out recorded", "SOB: December {year} share-out recorded. Your savings withdrawn: {amount}.", ["year", "amount"], ["amount"]],
     airtimeRequested: ["Airtime", "Airtime request received", "SOB: airtime request {ref} of {amount} received (fee {fee}). Awaiting approval.", ["ref", "amount", "fee"], ["amount"]],
     airtimeFulfilled: ["Airtime", "Airtime sent", "SOB: your airtime request of {amount} has been fulfilled. Thank you.", ["amount"], ["amount"]],
@@ -1657,7 +1671,7 @@
     custom: (v) => String(v.text || "").slice(0, 320)
   };
   /* The wording of the editable messages comes from the Message wording setting (core/templates); everything else is fixed. A broken saved wording falls back to the default. */
-  const prep = (v) => ({ amount: money(v.amount), date: D.toDisplay(v.date), ref: v.ref, type: v.type, year: v.year, fee: money(v.fee), reasonLine: v.reason ? " Reason: " + v.reason : "" });
+  const prep = (v) => ({ name: v.name, amount: money(v.amount), date: D.toDisplay(v.date), ref: v.ref, type: v.type, year: v.year, fee: money(v.fee), reasonLine: v.reason ? " Reason: " + v.reason : "" });
   function renderFor(db, template, vars) { return TP && TP.has(template) ? TP.render(db, template, prep(vars || {})) : render(template, vars); }
   /* Uganda numbers: 07XXXXXXXX / 2567XXXXXXXX / +2567XXXXXXXX -> +2567XXXXXXXX. Anything else is rejected (never guessed). */
   function normalizePhone(p) {
@@ -1792,6 +1806,8 @@
       } else if (name === "repayLoan") {
         const loan = (db.loans || []).find((l) => l.id === args.loanId);
         if (loan) q(loan.memberId, "repaymentReceived", { amount: args.amount, date: args.date || ctx.today, ref: loan.id }, null);
+      } else if (name === "addMember" && result && result.id && result.phone && result.status !== "Inactive") {
+        q(result.id, "welcome", { name: result.name }, "welcome:" + result.id);   // sent only if the number is confirmed for SMS, like every other message
       } else if (name === "executeShareOut" && result && result.entries) {
         result.entries.forEach((e) => q(e.memberId, "shareOut", { year: result.year, amount: e.savingsWithdrawn }, "shareout:" + result.id + ":" + e.memberId));
       }
@@ -1968,7 +1984,7 @@
   function yearOfEntry(db, t, tb) {
     tb = tb || table(db); if (!tb.length) return null; const d = t.date;
     for (const c of tb) {
-      const inside = d >= c.openedDate && (!c.closedDate || d < c.closedDate), settles = !!c.closedDate && d === c.closedDate && SETTLEMENT.includes(t.type);
+      const inside = d >= c.openedDate && (!c.closedDate || d < c.closedDate), settles = !!c.closedDate && d === c.closedDate && (SETTLEMENT.includes(t.type) || !!t.deductedAtShareOut);
       if (inside || settles) return c.year;
     }
     return d < tb[0].openedDate ? tb[0].year : tb[tb.length - 1].year;
@@ -4811,6 +4827,84 @@
 });
 
 
+/* ../src/core/yearend.js */
+/* SOB core/yearend — the FINAL STATEMENT each member signs for at the share-out.
+   slip(db, memberId, year)  one member's whole financial year: every entry, running savings balance, the subscription taken, the amount paid out, loans still owed,
+                             and an acknowledgement-of-receipt block.
+   render(db, year, o)       the printable A4 document: four statements to a page (a statement with too many lines gets its own page), and every statement printed twice,
+                             once as the MEMBER COPY and once as the ADMINISTRATION COPY for the file. Nothing here posts or changes a record; every figure comes from the ledger. */
+(function (root, factory) {
+  const isNode = typeof module === "object" && module.exports;
+  const dep = (n, f) => (isNode ? require("./" + f) : root.SOB[n]);
+  const api = factory(dep("dates", "dates.js"), dep("ledger", "ledger.js"), dep("fy", "fy.js"));
+  if (isNode) module.exports = api; else { root.SOB = root.SOB || {}; root.SOB.yearend = api; }
+})(typeof self !== "undefined" ? self : this, function (D, L, FY) {
+  const num = (n) => Math.round(Number(n) || 0).toLocaleString("en-US");
+  const esc = (v) => String(v == null ? "" : v).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const LABEL = { Savings: "Savings deposit", Withdraw: "Withdrawal", Profit: "Profit share", "Loan Disbursement": "Loan paid out", "Loan Repayment": "Loan repayment", Subscription: "Annual subscription", "Share-Out": "Share-out paid", "Bank Charge": "Bank charge", Penalty: "Penalty", Interest: "Loan interest", "Savings Offset": "Savings used for a loan" };
+  const QUARTER_ROWS = 17;   // lines that fit in a quarter page; longer statements are printed on a page of their own
+  const clip = (s, n) => { s = String(s || "").replace(/\s+/g, " ").trim(); return s.length > n ? s.slice(0, n - 1) + "…" : s; };
+
+  function slip(db, memberId, year) {
+    const m = (db.members || []).find((x) => x.id === memberId); if (!m) throw new Error("UNKNOWN_MEMBER: " + memberId);
+    const tb = FY.table(db), cyc = tb.find((c) => c.year === Number(year)); if (!cyc) throw new Error("NOT_FOUND: financial year " + year);
+    const to = cyc.closedDate || D.todayISO(), opening = FY.openingOf(db, cyc.year, memberId);
+    const mine = L.activeTransactions(db).filter((t) => t.memberId === memberId && FY.yearOfEntry(db, t, tb) === cyc.year).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : (a.createdAt || "") < (b.createdAt || "") ? -1 : 1));
+    let bal = opening; const tot = { saved: 0, profit: 0, withdrawn: 0, subscription: 0, charges: 0, shareOut: 0, loansTaken: 0, loansRepaid: 0 };
+    const rows = mine.map((t) => {
+      const c = L.classifyTransaction(t); bal += c.savings; const amt = Number(t.amount) || 0;
+      if (t.type === "Savings") tot.saved += amt; else if (t.type === "Profit") tot.profit += amt; else if (t.type === "Withdraw") tot.withdrawn += amt; else if (t.type === "Subscription") tot.subscription += t.viaSavings || t.deductedAtShareOut ? amt : 0; else if (t.type === "Bank Charge") tot.charges += amt; else if (t.type === "Share-Out") tot.shareOut += amt;
+      else if (t.type === "Loan Disbursement") tot.loansTaken += amt; else if (t.type === "Loan Repayment") tot.loansRepaid += amt;
+      const loan = t.type === "Loan Disbursement" ? amt : t.type === "Loan Repayment" ? -amt : null;
+      const paidDirect = t.type === "Subscription" && !(t.viaSavings || t.deductedAtShareOut);
+      return { date: D.toDisplay(t.date), details: (LABEL[t.type] || t.type) + (paidDirect ? " (paid in cash)" : "") + (t.purpose && !/^(Annual subscription|December share-out|Savings)/i.test(t.purpose) ? " - " + clip(t.purpose, 26) : ""), savings: c.savings || null, loan, balance: bal, id: t.id };
+    });
+    const loans = L.activeLoans(db).filter((l) => l.memberId === memberId && D.isISO(l.date) && l.date <= to).map((l) => ({ id: l.id, owed: Math.max(0, L.loanOutstanding(l, db, to)) })).filter((l) => l.owed > 0);
+    const subPaid = L.activeTransactions(db).some((t) => t.type === "Subscription" && t.memberId === memberId && Number(t.forYear) === cyc.year);
+    return { memberId, name: m.name, phone: m.phone || "", year: cyc.year, from: cyc.openedDate, to, closed: !!cyc.closedDate, opening, rows, closing: bal, totals: tot, loans, subscriptionPaid: subPaid, paidOut: tot.shareOut, ref: "YE-" + cyc.year + "-" + memberId.replace(/^SOB-/, "") };
+  }
+  const all = (db, year, ids) => { const set = ids && ids.length ? new Set(ids) : null; return (db.members || []).filter((m) => m.status !== "Inactive" && (!set || set.has(m.id))).map((m) => slip(db, m.id, year)).filter((s) => s.rows.length || s.opening || s.closing); };
+
+  /* ---------- the printed page ---------- */
+  function slipHTML(s, copy, big, showId) {
+    const rows = s.rows.map((r) => "<tr><td>" + esc(r.date) + "</td><td>" + esc(r.details) + '</td><td class="n' + (r.savings < 0 ? " neg" : "") + '">' + (r.savings == null ? "" : (r.savings < 0 ? "-" : "") + num(Math.abs(r.savings))) + '</td><td class="n">' + (r.loan == null ? "" : (r.loan < 0 ? "-" : "") + num(Math.abs(r.loan))) + '</td><td class="n">' + num(r.balance) + "</td></tr>").join("");
+    const t = s.totals, line = (k, v) => "<tr><td>" + k + '</td><td class="n">' + v + "</td></tr>";
+    const sum = line("Brought forward", num(s.opening)) + line("Saved in the year", num(t.saved)) + (t.profit ? line("Profit share", num(t.profit)) : "") + (t.withdrawn ? line("Withdrawals", "-" + num(t.withdrawn)) : "") + (t.charges ? line("Bank charges", "-" + num(t.charges)) : "") + (t.subscription ? line("Subscription deducted", "-" + num(t.subscription)) : "") + line("<b>Paid out at share-out</b>", "<b>" + num(t.shareOut) + "</b>") + line("Left in the account", num(s.closing));
+    const owes = s.loans.length ? '<div class="note">Loan still owed after the share-out: ' + s.loans.map((l) => esc(l.id) + " UGX " + num(l.owed)).join("; ") + ". It stays payable.</div>" : "";
+    const unpaid = !s.subscriptionPaid ? '<div class="note">The annual subscription (UGX 5,000) for ' + s.year + " is not yet fully paid.</div>" : "";
+    return '<section class="slip' + (big ? " big" : "") + (copy === "admin" ? " adm" : "") + '"><div class="rib">' + (copy === "admin" ? "ADMINISTRATION COPY" : "MEMBER COPY") + '</div>' +
+      '<div class="hd"><b>SONS OF BETHEL SAVINGS GROUP</b><span>Final statement - Financial Year ' + s.year + "</span></div>" +
+      '<div class="who"><b>' + esc(s.name) + "</b> &nbsp; " + (showId === false ? "" : esc(s.memberId)) + (s.phone ? " &nbsp; " + esc(s.phone) : "") + '<span class="per">' + esc(D.toDisplay(s.from)) + " to " + esc(D.toDisplay(s.to)) + "</span></div>" +
+      '<table class="tx"><thead><tr><th>Date</th><th>Details</th><th class="n">Savings</th><th class="n">Loan</th><th class="n">Balance</th></tr></thead><tbody>' + (s.opening ? '<tr><td></td><td>Brought forward</td><td></td><td></td><td class="n">' + num(s.opening) + "</td></tr>" : "") + (rows || '<tr><td colspan="5">No entries in this year.</td></tr>') + "</tbody></table>" +
+      '<table class="sm">' + sum + "</table>" + owes + unpaid +
+      '<div class="ack">I acknowledge that I have received <b>UGX ' + num(s.paidOut) + "</b> as my share-out for Financial Year " + s.year + ", and that the entries above are correct.</div>" +
+      '<div class="sig"><div><i></i>Member signature</div><div><i></i>Date</div><div><i></i>' + (copy === "admin" ? "Paid by (officer)" : "Officer signature") + "</div></div>" +
+      '<div class="ref">' + (showId === false ? "Final statement " + s.year : esc(s.ref)) + (s.closed ? "" : " - year still open: not final") + "</div></section>";
+  }
+  const CSS = "@page{size:A4;margin:7mm}*{box-sizing:border-box}body{font:7.4pt/1.28 Arial,Helvetica,sans-serif;color:#111;margin:0}.pg{width:196mm;height:283mm;page-break-after:always;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:0}.pg.one{display:block}.pg:last-child{page-break-after:auto}" +
+    ".slip{border:.4mm dashed #999;padding:3mm 3.2mm;position:relative;overflow:hidden;display:flex;flex-direction:column;gap:1.1mm}.slip.big{height:283mm;font-size:9.5pt;border:0;padding:6mm}" +
+    ".rib{position:absolute;right:0;top:0;background:#5b2a86;color:#fff;font-size:6pt;letter-spacing:.4px;padding:.6mm 2mm;font-weight:700}.adm .rib{background:#7a1f44}" +
+    ".hd{display:flex;flex-direction:column;border-bottom:.35mm solid #5b2a86;padding-bottom:1mm;margin-right:24mm}.hd b{font-size:8.4pt;color:#5b2a86}.hd span{font-size:7pt}" +
+    ".who{display:flex;flex-wrap:wrap;gap:0 3mm;align-items:baseline;font-size:8pt}.per{margin-left:auto;font-size:6.6pt;color:#444}" +
+    "table{border-collapse:collapse;width:100%}.tx th{background:#f1e9f8;text-align:left;font-size:6.6pt;border-bottom:.2mm solid #999}.tx td,.tx th{padding:.2mm .8mm}.tx td{border-bottom:.1mm solid #ddd;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:34mm}.tx td:nth-child(2){max-width:38mm}.n{text-align:right}.neg{color:#a01f30}" +
+    ".sm{width:62%;margin-left:auto;font-size:7pt}.sm td{padding:.1mm .8mm;border-bottom:.1mm solid #eee}.note{font-size:6.6pt;color:#7a1f44}.ack{font-size:7pt;border:.2mm solid #5b2a86;padding:1mm 1.6mm;margin-top:auto}" +
+    ".sig{display:flex;gap:3mm;margin-top:3.6mm}.sig div{flex:1;font-size:6.2pt;color:#444;text-align:center}.sig i{display:block;border-bottom:.25mm solid #111;height:5.5mm}.ref{font-size:5.6pt;color:#777;text-align:right}" +
+    ".big .tx td{max-width:none}.big .hd b{font-size:12pt}.big .sig i{height:12mm}@media screen{body{background:#eee;padding:6mm}.pg{background:#fff;margin:0 auto 6mm;box-shadow:0 2px 10px rgba(0,0,0,.2)}.bar{position:sticky;top:0;background:#5b2a86;color:#fff;padding:8px 12px;margin:-6mm -6mm 6mm;display:flex;gap:10px;align-items:center}.bar button{padding:8px 14px;font-size:15px;border-radius:8px;border:0;background:#fff;color:#5b2a86;font-weight:700}}@media print{.bar{display:none}}";
+  /* o: { ids: [memberIds] (default everyone), copies: ["member","admin"], perPage: 4 | 1, showId: false hides the SOB ID, toolbar } */
+  function render(db, year, o) {
+    o = o || {}; const list = all(db, year, o.ids), copies = (o.copies && o.copies.length ? o.copies : ["member", "admin"]), per = Number(o.perPage) === 1 ? 1 : 4;
+    const small = per === 4 ? list.filter((s) => s.rows.length + (s.opening ? 1 : 0) <= QUARTER_ROWS) : [], large = per === 4 ? list.filter((s) => !small.includes(s)) : list, pages = [];
+    copies.forEach((cp) => {
+      for (let i = 0; i < small.length; i += 4) pages.push('<div class="pg">' + small.slice(i, i + 4).map((s) => slipHTML(s, cp, false, o.showId)).join("") + "</div>");
+      large.forEach((s) => pages.push('<div class="pg one">' + slipHTML(s, cp, true, o.showId) + "</div>"));
+    });
+    const bar = o.toolbar ? '<div class="bar"><b>Final statements - Financial Year ' + year + ": " + list.length + " members, " + pages.length + ' pages</b><button onclick="window.print()">Print / Save as PDF</button></div>' : "";
+    return "<!doctype html><html><head><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\"><title>Final statements FY" + year + "</title><style>" + CSS + "</style></head><body>" + bar + (pages.join("") || "<p>No members have entries in this financial year.</p>") + "</body></html>";
+  }
+  return { slip, all, render, QUARTER_ROWS };
+});
+
+
 /* ../src/core/reportcentre.js */
 /* SOB core/reportcentre — ONE catalogue of reports for authorised officers, with the same filters everywhere:
    financial year, from/to date, member and status. Every report is built from the same ledger functions as the dashboard (core/kpis, core/ledger, core/finreports),
@@ -6323,7 +6417,7 @@ window.SOBMember = function (E) {
   const periodNow = () => { if (!st.period) { try { const v = JSON.parse(sessionStorage.getItem("sob.period") || "null"); if (v && v.key) st.period = rebuildPeriod(v); } catch (e) { /* fall through to the default */ } } if (!st.period || st.period.to > today()) st.period = D.presetPeriod("year", today(), FYM.table(st.db)); else if (st.period.key !== "custom") st.period = rebuildPeriod(st.period) || D.presetPeriod("year", today(), FYM.table(st.db)); return st.period; };
   const setPeriod = (p) => { st.period = p; st.customOpen = false; try { sessionStorage.setItem("sob.period", JSON.stringify({ key: p.key, from: p.from, to: p.to })); } catch (e) { /* optional */ } render(); };
   /* every registered financial year can be picked: this year and last year keep their presets, older ones are added as "Financial Year N" */
-  const fyPeriod = (c) => { const t = today(), to = c.closedDate && c.closedDate < t ? c.closedDate : t, p = D.customPeriod(c.openedDate, to, t); p.key = "fy" + c.year; p.fy = c.year; p.fyLabel = "FY" + c.year; p.fyOpened = c.openedDate; p.fyClosed = c.closedDate || null; p.label = "Financial Year " + c.year; return p; };
+  const fyPeriod = (c) => { const t = today(), to = c.closedDate && c.closedDate < t ? c.closedDate : t, p = D.customPeriod(c.openedDate > t ? t : c.openedDate, to, t); p.key = "fy" + c.year; p.fy = c.year; p.fyLabel = "FY" + c.year; p.fyOpened = c.openedDate; p.fyClosed = c.closedDate || null; p.label = "Financial Year " + c.year; return p; };
   const periodOptions = () => { const base = D.presetOptions(today(), FYM.table(st.db)), have = {}; base.forEach(([k, l]) => { have[l] = 1; });
     const older = FYM.table(st.db).filter((c) => D.isISO(c.openedDate) && !have["Financial Year " + c.year]).sort((a, b) => b.year - a.year).map((c) => ["fy" + c.year, "Financial Year " + c.year]);
     const i = base.findIndex(([k]) => k === "lastYear"); return i < 0 ? base : base.slice(0, i + 1).concat(older, base.slice(i + 1)); };
@@ -6921,8 +7015,23 @@ add("Pay from savings", G.can(c, "loan.repay") && loan.status === "Active" && !l
     const done = (st.db.shareOutEvents || []).find((e) => e.year === y);
     return h("div", null, null,
       h("div", { class: "grid" }, Card("To withdraw now", ugx(p.totals.withdrawable), "After guarantee commitments"), Card("Of which loan-holders", ugx(p.totals.withdrawableByLoanHolders), "Loans stay payable"), Card("Committed, stays in account", ugx(p.totals.committedRetained), p.totals.guaranteesAtRisk + " guarantor(s)"), Card("Profit-eligible members", String(p.totals.eligibleMembers)), Card("Excluded (outstanding loan)", String(p.totals.excludedMembers))),
-      Table([{ label: "Member", key: "name" }, { label: "Actual savings", num: 1, render: (r) => num(r.savings) }, { label: "Committed", num: 1, render: (r) => num(r.committed) }, { label: "Available", num: 1, render: (r) => num(r.available) }, { label: "Withdraws", num: 1, render: (r) => num(r.withdraw) }, { label: "Stays", num: 1, render: (r) => num(r.retained) }, { label: "Loan owed", num: 1, render: (r) => num(r.outstandingLoan) }, { label: "Action", key: "savingsAction" }], p.rows, (r) => openMember(r.memberId)),
-      done ? h("p", { class: "mute" }, "Share-out for " + y + " executed on " + D.toDisplay(done.date) + ".") : G.can(ctx(), "shareout.execute") ? h("div", { class: "row" }, h("button", { class: "danger", id: "exec-shareout", onclick: act(async () => { if (!confirm("Execute the " + y + " share-out? This closes the year.")) return; await commit("executeShareOut", { year: y }); }, "Share-out executed") }, "Execute share-out " + y)) : null);
+      Table([{ label: "Member", key: "name" }, { label: "Actual savings", num: 1, render: (r) => num(r.savings) }, { label: "Committed", num: 1, render: (r) => num(r.committed) }, { label: "Available", num: 1, render: (r) => num(r.available) }, { label: "Withdraws", num: 1, render: (r) => num(r.withdraw) }, { label: "Subscription", num: 1, render: (r) => num(r.subscriptionDeducted) + (r.subscriptionUnpaid ? " (" + num(r.subscriptionUnpaid) + " unpaid)" : "") }, { label: "Stays", num: 1, render: (r) => num(r.retained) }, { label: "Loan owed", num: 1, render: (r) => num(r.outstandingLoan) }, { label: "Action", key: "savingsAction" }], p.rows, (r) => openMember(r.memberId)),
+      done ? h("p", { class: "mute" }, "Share-out for " + y + " executed on " + D.toDisplay(done.date) + ".") : G.can(ctx(), "shareout.execute") ? h("div", { class: "row" }, h("button", { class: "danger", id: "exec-shareout", onclick: act(async () => { if (!confirm("Execute the " + y + " share-out? This closes the year.")) return; await commit("executeShareOut", { year: y }); }, "Share-out executed") }, "Execute share-out " + y)) : null,
+      h("p", { class: "mute" }, "At the share-out each member who has not paid the UGX 5,000 annual subscription has it taken from the savings they withdraw (new members too, never below zero, never from savings held for a guarantee)."),
+      finalStatements());
+  }
+  /* FINAL STATEMENTS: one signed statement per member for a closed financial year, four to an A4 page; every statement is printed twice, a member copy and an administration copy. */
+  function finalStatements() {
+    const YE = S.yearend, closed = FYM.table(st.db).filter((c) => c.status === "Closed" || c.closedDate); if (!closed.length) return null;
+    const f = st.ye = Object.assign({ year: closed[closed.length - 1].year, who: "", copies: "both", per: "4", showId: "yes" }, st.ye || {});
+    const sel = (id, label, opts, val, on) => h("label", { class: "fld" }, label, h("select", { id, onchange: (e) => { on(e.target.value); } }, opts.map(([v, l]) => h("option", { value: v, selected: String(v) === String(val) }, l))));
+    return h("div", { class: "card", id: "final-statements" }, h("h2", { class: "sec" }, "Final statements for signing"), h("p", { class: "mute" }, "Every transaction of the year, the subscription, the amount paid out, and a signature to acknowledge receipt. Print or save as PDF, then share on WhatsApp if you wish."),
+      sel("ye-year", "Financial year", closed.map((c) => [c.year, "Financial Year " + c.year]), f.year, (v) => { f.year = Number(v); }),
+      sel("ye-who", "Members", [["", "All members"]].concat((st.db.members || []).filter((m) => m.status !== "Inactive").map((m) => [m.id, m.name + " (" + m.id + ")"])), f.who, (v) => { f.who = v; }),
+      sel("ye-copies", "Copies", [["both", "Member copy and Administration copy"], ["member", "Member copy only"], ["admin", "Administration copy only"]], f.copies, (v) => { f.copies = v; }),
+      sel("ye-per", "Layout", [["4", "4 statements to a page"], ["1", "1 statement to a page"]], f.per, (v) => { f.per = v; }),
+      sel("ye-id", "SOB ID on the statement", [["yes", "Show the SOB ID"], ["no", "Hide the SOB ID"]], f.showId, (v) => { f.showId = v; }),
+      h("div", { class: "row" }, h("button", { class: "primary", id: "ye-print", onclick: () => printReport({ title: "Final statements FY" + f.year, printHTML: (m) => YE.render(st.db, f.year, { ids: f.who ? [f.who] : null, copies: f.copies === "both" ? ["member", "admin"] : [f.copies], perPage: Number(f.per), showId: f.showId !== "no", toolbar: !!m.toolbar }) }, "Financial Year " + f.year) }, "Print / Save as PDF")));
   }
   /* ---------- financial years: independent periods; only a recorded Balance Brought Forward opens a member's new year ---------- */
   function fyearsView() {
