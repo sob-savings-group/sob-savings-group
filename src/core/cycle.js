@@ -38,18 +38,22 @@
 
   /* --- December share-out --- */
   function previewShareOut(db, year, asOf) {
+    year = Number(year);
     const rows = db.members.filter((m) => m.status !== "Inactive").map((m) => {
       const pos = L.memberPosition(db, m.id);
       const owing = L.activeLoans(db).filter((l) => l.memberId === m.id).reduce((a, l) => a + Math.max(0, L.loanOutstanding(l, db, asOf)), 0);
       const hasLoan = owing > 0;
       /* The outstanding guarantee is recognised FIRST: only what is genuinely available after it may be withdrawn; the committed part stays in the account. */
       const action = pos.savings <= 0 ? "NONE" : pos.withdrawable <= 0 ? "RETAIN_COMMITTED" : pos.committed > 0 ? "WITHDRAW_AVAILABLE" : "WITHDRAW_FULL";
-      return { memberId: m.id, name: m.name, savings: pos.savings, committed: pos.committed, available: pos.available, withdraw: pos.withdrawable, retained: pos.savings > 0 ? pos.savings - pos.withdrawable : 0,
+      /* THE ANNUAL SUBSCRIPTION: every active member owes it for the year, new members too. Whoever has not already paid it is charged at the share-out, taken from the savings they
+         are about to withdraw (never from savings committed to a guarantee, and never below zero). Whatever cannot be taken is shown as unpaid, never hidden. */
+      const subDue = subscriptionEntry(db, m.id, year) ? 0 : SUBSCRIPTION_AMOUNT, subTake = Math.min(subDue, Math.max(0, pos.withdrawable)), payout = Math.max(0, pos.withdrawable) - subTake;
+      return { memberId: m.id, name: m.name, savings: pos.savings, committed: pos.committed, available: pos.available, withdraw: payout, grossWithdraw: pos.withdrawable, subscriptionDue: subDue, subscriptionDeducted: subTake, subscriptionUnpaid: subDue - subTake, retained: pos.savings > 0 ? pos.savings - pos.withdrawable : 0,
         outstandingLoan: owing, eligibleForProfit: !hasLoan, savingsAction: action, guaranteeAtRisk: pos.committed, profit: "see Profit distribution" };
     });
-    const draws = rows.filter((r) => r.withdraw > 0 && r.savingsAction !== "NONE");
+    const draws = rows.filter((r) => r.withdraw > 0 && r.savingsAction !== "NONE"), subs = rows.filter((r) => r.subscriptionDeducted > 0);
     return { year: Number(year), rows,
-      totals: { withdrawable: draws.reduce((a, r) => a + r.withdraw, 0),
+      totals: { withdrawable: draws.reduce((a, r) => a + r.withdraw, 0), subscriptionsDeducted: subs.reduce((a, r) => a + r.subscriptionDeducted, 0), subscriptionsDeductedCount: subs.length, subscriptionsUnpaid: rows.reduce((a, r) => a + r.subscriptionUnpaid, 0), subscriptionsUnpaidCount: rows.filter((r) => r.subscriptionUnpaid > 0).length,
         withdrawableByLoanHolders: draws.filter((r) => r.outstandingLoan > 0).reduce((a, r) => a + r.withdraw, 0),
         committedRetained: rows.reduce((a, r) => a + r.retained, 0),
         guaranteesAtRisk: rows.filter((r) => r.committed > 0).length,
@@ -65,8 +69,16 @@
     if (date.slice(5, 7) !== "12" && !(o.force && o.reason)) throw new Error("OUTSIDE_DECEMBER: share-out is a December event (force requires a reason)");
     const pv = previewShareOut(db, year, date);
     const event = { id: G.uid("SHO"), year, date, executedBy: ctx.by, entries: [], profit: { status: "SEPARATE", note: "Profit is distributed only through the Chairperson-approved profit distribution" }, loanHolders: pv.rows.filter((r) => r.outstandingLoan > 0).map((r) => r.memberId) };
-    pv.rows.filter((r) => ["WITHDRAW_FULL", "WITHDRAW_AVAILABLE"].includes(r.savingsAction)).forEach((r) => {
-      const t = G.createEntry(db, ctx, { date, memberId: r.memberId, amount: r.withdraw, type: "Share-Out", purpose: "December share-out " + year + (r.retained ? " (UGX " + r.retained + " stays committed to guarantees)" : ""), shareOutId: event.id });
+    /* 1) the subscription, from the savings each member is about to withdraw; it is group income and it belongs to the year that is closing */
+    event.subscriptions = [];
+    pv.rows.filter((r) => r.subscriptionDeducted > 0).forEach((r) => {
+      const t = G.createEntry(db, ctx, { date, memberId: r.memberId, amount: r.subscriptionDeducted, type: "Subscription", viaSavings: true, deductedAtShareOut: true, forYear: year, purpose: "Annual subscription " + year + (r.subscriptionUnpaid ? " (part: UGX " + r.subscriptionUnpaid + " still unpaid)" : "") + " - deducted from savings at the share-out", shareOutId: event.id });
+      event.subscriptions.push({ memberId: r.memberId, amount: r.subscriptionDeducted, unpaid: r.subscriptionUnpaid, entryId: t.id });
+    });
+    event.subscriptionsUnpaid = pv.rows.filter((r) => r.subscriptionUnpaid > 0).map((r) => ({ memberId: r.memberId, unpaid: r.subscriptionUnpaid }));
+    /* 2) the share-out itself: what is left of the withdrawable savings */
+    pv.rows.filter((r) => r.withdraw > 0 && ["WITHDRAW_FULL", "WITHDRAW_AVAILABLE"].includes(r.savingsAction)).forEach((r) => {
+      const t = G.createEntry(db, ctx, { date, memberId: r.memberId, amount: r.withdraw, type: "Share-Out", purpose: "December share-out " + year + (r.subscriptionDeducted ? " (after the UGX " + r.subscriptionDeducted + " subscription)" : "") + (r.retained ? " (UGX " + r.retained + " stays committed to guarantees)" : ""), shareOutId: event.id });
       event.entries.push({ memberId: r.memberId, savingsWithdrawn: r.withdraw, committedRetained: r.retained, entryId: t.id });
     });
     event.retainedCommitted = pv.rows.filter((r) => r.retained > 0).map((r) => ({ memberId: r.memberId, retained: r.retained }));
@@ -74,7 +86,7 @@
     (db.shareOutEvents = db.shareOutEvents || []).push(event);
     Object.assign(cycle, { status: "Closed", closedDate: date, shareOutId: event.id });
     ensureCycle(db, year + 1, date); // the next financial year begins on the share-out day itself (entries other than the share-out belong to it); nothing is deleted
-    G.audit(db, ctx, "YearCycle", String(year), "Share-out executed and year closed", { status: "Open" }, { status: "Closed", totalWithdrawn: event.totalWithdrawn, loanHolders: event.loanHolders.length, committedRetained: pv.totals.committedRetained }, o.reason);
+    G.audit(db, ctx, "YearCycle", String(year), "Share-out executed and year closed", { status: "Open" }, { status: "Closed", totalWithdrawn: event.totalWithdrawn, subscriptionsDeducted: pv.totals.subscriptionsDeducted, subscriptionsUnpaid: pv.totals.subscriptionsUnpaidCount, loanHolders: event.loanHolders.length, committedRetained: pv.totals.committedRetained }, o.reason);
     return event;
   }
   function distributeProfit(db, ctx, a) { return P.distribute(db, ctx, a); }

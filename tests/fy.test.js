@@ -61,7 +61,7 @@ t("the statement shows each year, bounded by the share-out dates, with what was 
 t("executing a share-out opens the next financial year ON the share-out day (not the day after, not 1 January)", () => {
   const db = world(); FY.defineFinancialYears(db, at("2026-10-08"), { years: YEARS });
   const ev = C.executeShareOut(db, at("2026-12-10"), 2026, { date: "2026-12-10" }); const c = (y) => db.yearCycles.find((x) => x.year === y);
-  assert.equal(c(2026).closedDate, "2026-12-10"); assert.equal(c(2027).openedDate, "2026-12-10"); assert.equal(c(2027).status, "Open"); assert.ok(ev.totalWithdrawn > 0);
+  assert.equal(c(2026).closedDate, "2026-12-10"); assert.equal(c(2027).openedDate, "2026-12-10"); assert.equal(c(2027).status, "Open"); assert.equal(ev.subscriptions.length, 2, "the subscription is taken first, from whatever each member saved (these members saved less than UGX 5,000)");
 });
 t("annual summary follows the share-out dates", () => {
   const db = world(); FY.defineFinancialYears(db, at("2026-10-08"), { years: YEARS }); assert.ok(/FY2025 summary \(01\/12\/2024|FY2025 summary/.test(R.annualSummary(db, 2025).title));

@@ -29,7 +29,7 @@
     custom: (v) => String(v.text || "").slice(0, 320)
   };
   /* The wording of the editable messages comes from the Message wording setting (core/templates); everything else is fixed. A broken saved wording falls back to the default. */
-  const prep = (v) => ({ amount: money(v.amount), date: D.toDisplay(v.date), ref: v.ref, type: v.type, year: v.year, fee: money(v.fee), reasonLine: v.reason ? " Reason: " + v.reason : "" });
+  const prep = (v) => ({ name: v.name, amount: money(v.amount), date: D.toDisplay(v.date), ref: v.ref, type: v.type, year: v.year, fee: money(v.fee), reasonLine: v.reason ? " Reason: " + v.reason : "" });
   function renderFor(db, template, vars) { return TP && TP.has(template) ? TP.render(db, template, prep(vars || {})) : render(template, vars); }
   /* Uganda numbers: 07XXXXXXXX / 2567XXXXXXXX / +2567XXXXXXXX -> +2567XXXXXXXX. Anything else is rejected (never guessed). */
   function normalizePhone(p) {
@@ -164,6 +164,8 @@
       } else if (name === "repayLoan") {
         const loan = (db.loans || []).find((l) => l.id === args.loanId);
         if (loan) q(loan.memberId, "repaymentReceived", { amount: args.amount, date: args.date || ctx.today, ref: loan.id }, null);
+      } else if (name === "addMember" && result && result.id && result.phone && result.status !== "Inactive") {
+        q(result.id, "welcome", { name: result.name }, "welcome:" + result.id);   // sent only if the number is confirmed for SMS, like every other message
       } else if (name === "executeShareOut" && result && result.entries) {
         result.entries.forEach((e) => q(e.memberId, "shareOut", { year: result.year, amount: e.savingsWithdrawn }, "shareout:" + result.id + ":" + e.memberId));
       }

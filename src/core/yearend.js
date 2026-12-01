@@ -1,0 +1,75 @@
+/* SOB core/yearend — the FINAL STATEMENT each member signs for at the share-out.
+   slip(db, memberId, year)  one member's whole financial year: every entry, running savings balance, the subscription taken, the amount paid out, loans still owed,
+                             and an acknowledgement-of-receipt block.
+   render(db, year, o)       the printable A4 document: four statements to a page (a statement with too many lines gets its own page), and every statement printed twice,
+                             once as the MEMBER COPY and once as the ADMINISTRATION COPY for the file. Nothing here posts or changes a record; every figure comes from the ledger. */
+(function (root, factory) {
+  const isNode = typeof module === "object" && module.exports;
+  const dep = (n, f) => (isNode ? require("./" + f) : root.SOB[n]);
+  const api = factory(dep("dates", "dates.js"), dep("ledger", "ledger.js"), dep("fy", "fy.js"));
+  if (isNode) module.exports = api; else { root.SOB = root.SOB || {}; root.SOB.yearend = api; }
+})(typeof self !== "undefined" ? self : this, function (D, L, FY) {
+  const num = (n) => Math.round(Number(n) || 0).toLocaleString("en-US");
+  const esc = (v) => String(v == null ? "" : v).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const LABEL = { Savings: "Savings deposit", Withdraw: "Withdrawal", Profit: "Profit share", "Loan Disbursement": "Loan paid out", "Loan Repayment": "Loan repayment", Subscription: "Annual subscription", "Share-Out": "Share-out paid", "Bank Charge": "Bank charge", Penalty: "Penalty", Interest: "Loan interest", "Savings Offset": "Savings used for a loan" };
+  const QUARTER_ROWS = 17;   // lines that fit in a quarter page; longer statements are printed on a page of their own
+  const clip = (s, n) => { s = String(s || "").replace(/\s+/g, " ").trim(); return s.length > n ? s.slice(0, n - 1) + "…" : s; };
+
+  function slip(db, memberId, year) {
+    const m = (db.members || []).find((x) => x.id === memberId); if (!m) throw new Error("UNKNOWN_MEMBER: " + memberId);
+    const tb = FY.table(db), cyc = tb.find((c) => c.year === Number(year)); if (!cyc) throw new Error("NOT_FOUND: financial year " + year);
+    const to = cyc.closedDate || D.todayISO(), opening = FY.openingOf(db, cyc.year, memberId);
+    const mine = L.activeTransactions(db).filter((t) => t.memberId === memberId && FY.yearOfEntry(db, t, tb) === cyc.year).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : (a.createdAt || "") < (b.createdAt || "") ? -1 : 1));
+    let bal = opening; const tot = { saved: 0, profit: 0, withdrawn: 0, subscription: 0, charges: 0, shareOut: 0, loansTaken: 0, loansRepaid: 0 };
+    const rows = mine.map((t) => {
+      const c = L.classifyTransaction(t); bal += c.savings; const amt = Number(t.amount) || 0;
+      if (t.type === "Savings") tot.saved += amt; else if (t.type === "Profit") tot.profit += amt; else if (t.type === "Withdraw") tot.withdrawn += amt; else if (t.type === "Subscription") tot.subscription += t.viaSavings || t.deductedAtShareOut ? amt : 0; else if (t.type === "Bank Charge") tot.charges += amt; else if (t.type === "Share-Out") tot.shareOut += amt;
+      else if (t.type === "Loan Disbursement") tot.loansTaken += amt; else if (t.type === "Loan Repayment") tot.loansRepaid += amt;
+      const loan = t.type === "Loan Disbursement" ? amt : t.type === "Loan Repayment" ? -amt : null;
+      const paidDirect = t.type === "Subscription" && !(t.viaSavings || t.deductedAtShareOut);
+      return { date: D.toDisplay(t.date), details: (LABEL[t.type] || t.type) + (paidDirect ? " (paid in cash)" : "") + (t.purpose && !/^(Annual subscription|December share-out|Savings)/i.test(t.purpose) ? " - " + clip(t.purpose, 26) : ""), savings: c.savings || null, loan, balance: bal, id: t.id };
+    });
+    const loans = L.activeLoans(db).filter((l) => l.memberId === memberId && D.isISO(l.date) && l.date <= to).map((l) => ({ id: l.id, owed: Math.max(0, L.loanOutstanding(l, db, to)) })).filter((l) => l.owed > 0);
+    const subPaid = L.activeTransactions(db).some((t) => t.type === "Subscription" && t.memberId === memberId && Number(t.forYear) === cyc.year);
+    return { memberId, name: m.name, phone: m.phone || "", year: cyc.year, from: cyc.openedDate, to, closed: !!cyc.closedDate, opening, rows, closing: bal, totals: tot, loans, subscriptionPaid: subPaid, paidOut: tot.shareOut, ref: "YE-" + cyc.year + "-" + memberId.replace(/^SOB-/, "") };
+  }
+  const all = (db, year, ids) => { const set = ids && ids.length ? new Set(ids) : null; return (db.members || []).filter((m) => m.status !== "Inactive" && (!set || set.has(m.id))).map((m) => slip(db, m.id, year)).filter((s) => s.rows.length || s.opening || s.closing); };
+
+  /* ---------- the printed page ---------- */
+  function slipHTML(s, copy, big, showId) {
+    const rows = s.rows.map((r) => "<tr><td>" + esc(r.date) + "</td><td>" + esc(r.details) + '</td><td class="n' + (r.savings < 0 ? " neg" : "") + '">' + (r.savings == null ? "" : (r.savings < 0 ? "-" : "") + num(Math.abs(r.savings))) + '</td><td class="n">' + (r.loan == null ? "" : (r.loan < 0 ? "-" : "") + num(Math.abs(r.loan))) + '</td><td class="n">' + num(r.balance) + "</td></tr>").join("");
+    const t = s.totals, line = (k, v) => "<tr><td>" + k + '</td><td class="n">' + v + "</td></tr>";
+    const sum = line("Brought forward", num(s.opening)) + line("Saved in the year", num(t.saved)) + (t.profit ? line("Profit share", num(t.profit)) : "") + (t.withdrawn ? line("Withdrawals", "-" + num(t.withdrawn)) : "") + (t.charges ? line("Bank charges", "-" + num(t.charges)) : "") + (t.subscription ? line("Subscription deducted", "-" + num(t.subscription)) : "") + line("<b>Paid out at share-out</b>", "<b>" + num(t.shareOut) + "</b>") + line("Left in the account", num(s.closing));
+    const owes = s.loans.length ? '<div class="note">Loan still owed after the share-out: ' + s.loans.map((l) => esc(l.id) + " UGX " + num(l.owed)).join("; ") + ". It stays payable.</div>" : "";
+    const unpaid = !s.subscriptionPaid ? '<div class="note">The annual subscription (UGX 5,000) for ' + s.year + " is not yet fully paid.</div>" : "";
+    return '<section class="slip' + (big ? " big" : "") + (copy === "admin" ? " adm" : "") + '"><div class="rib">' + (copy === "admin" ? "ADMINISTRATION COPY" : "MEMBER COPY") + '</div>' +
+      '<div class="hd"><b>SONS OF BETHEL SAVINGS GROUP</b><span>Final statement - Financial Year ' + s.year + "</span></div>" +
+      '<div class="who"><b>' + esc(s.name) + "</b> &nbsp; " + (showId === false ? "" : esc(s.memberId)) + (s.phone ? " &nbsp; " + esc(s.phone) : "") + '<span class="per">' + esc(D.toDisplay(s.from)) + " to " + esc(D.toDisplay(s.to)) + "</span></div>" +
+      '<table class="tx"><thead><tr><th>Date</th><th>Details</th><th class="n">Savings</th><th class="n">Loan</th><th class="n">Balance</th></tr></thead><tbody>' + (s.opening ? '<tr><td></td><td>Brought forward</td><td></td><td></td><td class="n">' + num(s.opening) + "</td></tr>" : "") + (rows || '<tr><td colspan="5">No entries in this year.</td></tr>') + "</tbody></table>" +
+      '<table class="sm">' + sum + "</table>" + owes + unpaid +
+      '<div class="ack">I acknowledge that I have received <b>UGX ' + num(s.paidOut) + "</b> as my share-out for Financial Year " + s.year + ", and that the entries above are correct.</div>" +
+      '<div class="sig"><div><i></i>Member signature</div><div><i></i>Date</div><div><i></i>' + (copy === "admin" ? "Paid by (officer)" : "Officer signature") + "</div></div>" +
+      '<div class="ref">' + (showId === false ? "Final statement " + s.year : esc(s.ref)) + (s.closed ? "" : " - year still open: not final") + "</div></section>";
+  }
+  const CSS = "@page{size:A4;margin:7mm}*{box-sizing:border-box}body{font:7.4pt/1.28 Arial,Helvetica,sans-serif;color:#111;margin:0}.pg{width:196mm;height:283mm;page-break-after:always;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:0}.pg.one{display:block}.pg:last-child{page-break-after:auto}" +
+    ".slip{border:.4mm dashed #999;padding:3mm 3.2mm;position:relative;overflow:hidden;display:flex;flex-direction:column;gap:1.1mm}.slip.big{height:283mm;font-size:9.5pt;border:0;padding:6mm}" +
+    ".rib{position:absolute;right:0;top:0;background:#5b2a86;color:#fff;font-size:6pt;letter-spacing:.4px;padding:.6mm 2mm;font-weight:700}.adm .rib{background:#7a1f44}" +
+    ".hd{display:flex;flex-direction:column;border-bottom:.35mm solid #5b2a86;padding-bottom:1mm;margin-right:24mm}.hd b{font-size:8.4pt;color:#5b2a86}.hd span{font-size:7pt}" +
+    ".who{display:flex;flex-wrap:wrap;gap:0 3mm;align-items:baseline;font-size:8pt}.per{margin-left:auto;font-size:6.6pt;color:#444}" +
+    "table{border-collapse:collapse;width:100%}.tx th{background:#f1e9f8;text-align:left;font-size:6.6pt;border-bottom:.2mm solid #999}.tx td,.tx th{padding:.2mm .8mm}.tx td{border-bottom:.1mm solid #ddd;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:34mm}.tx td:nth-child(2){max-width:38mm}.n{text-align:right}.neg{color:#a01f30}" +
+    ".sm{width:62%;margin-left:auto;font-size:7pt}.sm td{padding:.1mm .8mm;border-bottom:.1mm solid #eee}.note{font-size:6.6pt;color:#7a1f44}.ack{font-size:7pt;border:.2mm solid #5b2a86;padding:1mm 1.6mm;margin-top:auto}" +
+    ".sig{display:flex;gap:3mm;margin-top:3.6mm}.sig div{flex:1;font-size:6.2pt;color:#444;text-align:center}.sig i{display:block;border-bottom:.25mm solid #111;height:5.5mm}.ref{font-size:5.6pt;color:#777;text-align:right}" +
+    ".big .tx td{max-width:none}.big .hd b{font-size:12pt}.big .sig i{height:12mm}@media screen{body{background:#eee;padding:6mm}.pg{background:#fff;margin:0 auto 6mm;box-shadow:0 2px 10px rgba(0,0,0,.2)}.bar{position:sticky;top:0;background:#5b2a86;color:#fff;padding:8px 12px;margin:-6mm -6mm 6mm;display:flex;gap:10px;align-items:center}.bar button{padding:8px 14px;font-size:15px;border-radius:8px;border:0;background:#fff;color:#5b2a86;font-weight:700}}@media print{.bar{display:none}}";
+  /* o: { ids: [memberIds] (default everyone), copies: ["member","admin"], perPage: 4 | 1, showId: false hides the SOB ID, toolbar } */
+  function render(db, year, o) {
+    o = o || {}; const list = all(db, year, o.ids), copies = (o.copies && o.copies.length ? o.copies : ["member", "admin"]), per = Number(o.perPage) === 1 ? 1 : 4;
+    const small = per === 4 ? list.filter((s) => s.rows.length + (s.opening ? 1 : 0) <= QUARTER_ROWS) : [], large = per === 4 ? list.filter((s) => !small.includes(s)) : list, pages = [];
+    copies.forEach((cp) => {
+      for (let i = 0; i < small.length; i += 4) pages.push('<div class="pg">' + small.slice(i, i + 4).map((s) => slipHTML(s, cp, false, o.showId)).join("") + "</div>");
+      large.forEach((s) => pages.push('<div class="pg one">' + slipHTML(s, cp, true, o.showId) + "</div>"));
+    });
+    const bar = o.toolbar ? '<div class="bar"><b>Final statements - Financial Year ' + year + ": " + list.length + " members, " + pages.length + ' pages</b><button onclick="window.print()">Print / Save as PDF</button></div>' : "";
+    return "<!doctype html><html><head><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\"><title>Final statements FY" + year + "</title><style>" + CSS + "</style></head><body>" + bar + (pages.join("") || "<p>No members have entries in this financial year.</p>") + "</body></html>";
+  }
+  return { slip, all, render, QUARTER_ROWS };
+});

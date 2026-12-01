@@ -52,7 +52,8 @@
       case "Loan Repayment": return t.viaSavings ? { savings: -amt, loan: amt, profit: 0, cashflow: 0 } : { savings: 0, loan: amt, profit: 0, cashflow: amt };   // viaSavings = settled from the member's own savings: no cash moves
       // Group-level movements: they change cash, never a member's savings.
       // (CONFIRMED by SOB: the UGX 5,000 annual subscription is group income, separate from member savings.)
-      case "Subscription":
+      case "Subscription": if (t.viaSavings) return { savings: -amt, loan: 0, profit: 0, cashflow: 0 };   // deducted from the member's savings at the share-out: group income, no cash moves
+      // falls through
       case "Income": return { savings: 0, loan: 0, profit: 0, cashflow: amt };
       case "Expense": return { savings: 0, loan: 0, profit: 0, cashflow: -amt };
       case "Share-Out": return { savings: -amt, loan: 0, profit: 0, cashflow: -amt };

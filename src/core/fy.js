@@ -19,7 +19,7 @@
   function yearOfEntry(db, t, tb) {
     tb = tb || table(db); if (!tb.length) return null; const d = t.date;
     for (const c of tb) {
-      const inside = d >= c.openedDate && (!c.closedDate || d < c.closedDate), settles = !!c.closedDate && d === c.closedDate && SETTLEMENT.includes(t.type);
+      const inside = d >= c.openedDate && (!c.closedDate || d < c.closedDate), settles = !!c.closedDate && d === c.closedDate && (SETTLEMENT.includes(t.type) || !!t.deductedAtShareOut);
       if (inside || settles) return c.year;
     }
     return d < tb[0].openedDate ? tb[0].year : tb[tb.length - 1].year;

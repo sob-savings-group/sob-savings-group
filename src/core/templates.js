@@ -13,7 +13,7 @@
   const P = {
     amount: ["The amount, e.g. UGX 50,000", "UGX 50,000"], date: ["The date, e.g. 28/11/2026", "28/11/2026"], ref: ["The reference or loan number", "LOAN-0001"], type: ["What was recorded, e.g. Savings", "Savings"], year: ["The year", "2026"],
     fee: ["The fee, e.g. UGX 1,000", "UGX 1,000"], reasonLine: ["The reason, with its lead-in; empty when none is given", " Reason: not enough savings."], paid: ["Amount paid since the last reminder, digits only", "50,000"],
-    amt: ["Amount still owed, digits only", "150,000"], dl: ["The repayment deadline, e.g. 24 Nov", "24 Nov"], tel: ["The Chairperson's phone number (from Automatic reminders)", "0700123456"]
+    name: ["The member's name", "Grace Nakato"], amt: ["Amount still owed, digits only", "150,000"], dl: ["The repayment deadline, e.g. 24 Nov", "24 Nov"], tel: ["The Chairperson's phone number (from Automatic reminders)", "0700123456"]
   };
   const SIGN = "Elder Pr. Kironde";
   /* key: [group, label, default text, placeholders it may use, placeholders that must stay in] */
@@ -24,6 +24,7 @@
     loanDeclined: ["Loans", "Loan not approved", "SOB: your loan application of {amount} was not approved.{reasonLine} Ref {ref}.", ["amount", "ref", "reasonLine"], ["amount"]],
     loanDisbursed: ["Loans", "Loan paid out", "SOB: loan {ref} of {amount} has been disbursed.", ["ref", "amount"], ["amount"]],
     repaymentReminder: ["Loans", "Balance reminder (single member)", "SOB: reminder - loan {ref} balance is {amount} as of {date}.", ["ref", "amount", "date"], ["amount"]],
+    welcome: ["Members", "Welcome to a new member", "Welcome to Sons of Bethel, {name}! Sign in to the SOB app with your SOB ID. Save regularly, grow together. God bless you.", ["name"], []],
     shareOut: ["Year end", "Share-out recorded", "SOB: December {year} share-out recorded. Your savings withdrawn: {amount}.", ["year", "amount"], ["amount"]],
     airtimeRequested: ["Airtime", "Airtime request received", "SOB: airtime request {ref} of {amount} received (fee {fee}). Awaiting approval.", ["ref", "amount", "fee"], ["amount"]],
     airtimeFulfilled: ["Airtime", "Airtime sent", "SOB: your airtime request of {amount} has been fulfilled. Thank you.", ["amount"], ["amount"]],

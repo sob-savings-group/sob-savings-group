@@ -160,7 +160,7 @@ t("share-out preview: loan holders may withdraw savings but are not profit-eligi
   const p = C.previewShareOut(db, 2026, "2026-12-10");
   assert.equal(p.rows.find((r) => r.memberId === "SOB-001").savingsAction, "WITHDRAW_FULL");
   const b = p.rows.find((r) => r.memberId === "SOB-002"); assert.equal(b.eligibleForProfit, false); assert.equal(b.savingsAction, "WITHDRAW_FULL"); assert.equal(b.outstandingLoan > 0, true);
-  assert.equal(p.rows.every((r) => r.committed === 0 && r.withdraw === r.savings), true);
+  assert.equal(p.rows.every((r) => r.committed === 0 && r.withdraw === r.savings - r.subscriptionDeducted), true);
 });
 t("share-out execution: loan holders withdraw too (loan stays payable), closes the year and opens the next WITHOUT deleting history", () => {
   const db = fresh(); seed(db, "SOB-001", 100000, "2026-03-01"); seed(db, "SOB-002", 200000, "2026-03-01"); seed(db, "SOB-003", 7000, "2026-03-01");
@@ -169,14 +169,14 @@ t("share-out execution: loan holders withdraw too (loan stays payable), closes t
   throwsMsg(() => C.executeShareOut(db, ctxAt("2026-12-10", committee), 2026, { date: "2026-12-10" }), /FORBIDDEN/);
   const before = db.transactions.length, hist = L.memberLifetimeHistory(db, "SOB-001").length;
   const ev = C.executeShareOut(db, ctxAt("2026-12-10"), 2026, { date: "2026-12-10" });
-  assert.equal(ev.totalWithdrawn, 307000);
+  assert.equal(ev.totalWithdrawn, 307000 - 15000, "each member's UGX 5,000 subscription is taken first");
   assert.equal(L.memberSavings(db, "SOB-001"), 0); assert.equal(L.memberSavings(db, "SOB-002"), 0, "loan holder withdrew savings"); assert.ok(L.loanOutstanding(db.loans[0], db, "2026-12-10") > 0, "their loan is still payable"); assert.deepEqual(ev.loanHolders, ["SOB-002"]);
-  assert.equal(db.transactions.length, before + 3, "only Share-Out entries were added; nothing deleted");
-  assert.equal(L.memberLifetimeHistory(db, "SOB-001").length, hist + 1, "lifetime history intact + the withdrawal");
+  assert.equal(db.transactions.length, before + 6, "only 3 Subscription and 3 Share-Out entries were added; nothing deleted");
+  assert.equal(L.memberLifetimeHistory(db, "SOB-001").length, hist + 2, "lifetime history intact + the subscription and the withdrawal");
   assert.equal(db.yearCycles.find((c) => c.year === 2026).status, "Closed"); assert.equal(db.yearCycles.find((c) => c.year === 2027).status, "Open");
   throwsMsg(() => C.executeShareOut(db, ctxAt("2026-12-11"), 2026, { date: "2026-12-11" }), /YEAR_CLOSED|ALREADY_EXECUTED/);
   seed(db, "SOB-001", 5000, "2027-01-15"); assert.equal(L.memberSavings(db, "SOB-001"), 5000, "next cycle starts clean");
-  assert.equal(L.memberLifetimeHistory(db, "SOB-001", { year: 2026 }).length, 2);
+  assert.equal(L.memberLifetimeHistory(db, "SOB-001", { year: 2026 }).length, 3);
 });
 t("profit distribution needs a pool, a date and a source note; posting is Admin-only", () => {
   const db = fresh(); seed(db, "SOB-001", 100000); seed(db, "SOB-002", 300000);
