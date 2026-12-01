@@ -18,7 +18,7 @@
   const QUARTER_ROWS = 17;   // lines that fit in a quarter page; longer statements are printed on a page of their own
   const clip = (s, n) => { s = String(s || "").replace(/\s+/g, " ").trim(); return s.length > n ? s.slice(0, n - 1) + "…" : s; };
 
-  function slip(db, memberId, year) {
+  function slip(db, memberId, year, pvRows) {
     const m = (db.members || []).find((x) => x.id === memberId); if (!m) throw new Error("UNKNOWN_MEMBER: " + memberId);
     const tb = FY.table(db), cyc = tb.find((c) => c.year === Number(year)); if (!cyc) throw new Error("NOT_FOUND: financial year " + year);
     const to = cyc.closedDate || D.todayISO(), opening = FY.openingOf(db, cyc.year, memberId);
@@ -35,10 +35,13 @@
     const loans = L.activeLoans(db).filter((l) => l.memberId === memberId && D.isISO(l.date) && l.date <= to).map((l) => ({ id: l.id, owed: Math.max(0, L.loanOutstanding(l, db, to)) })).filter((l) => l.owed > 0);
     const subPaid = L.activeTransactions(db).some((t) => t.type === "Subscription" && t.memberId === memberId && Number(t.forYear) === cyc.year);
     /* before the share-out is run there is nothing paid yet: show what WOULD be paid (clearly marked), so a preview never reads "0" */
-    let projected = null; if (!(db.shareOutEvents || []).some((e) => e.year === cyc.year) && !tot.shareOut) { const CY = cycleMod(), r = CY && CY.previewShareOut(db, cyc.year, to).rows.find((x) => x.memberId === memberId); if (r) projected = { payout: r.withdraw, subscription: r.subscriptionDeducted, rounding: r.roundingToReserve, left: bal - r.subscriptionDeducted - r.withdraw - r.roundingToReserve }; }
+    let projected = null; if (!(db.shareOutEvents || []).some((e) => e.year === cyc.year) && !tot.shareOut) { const CY = cycleMod(), r = pvRows ? pvRows.find((x) => x.memberId === memberId) : CY && CY.previewShareOut(db, cyc.year, to).rows.find((x) => x.memberId === memberId); if (r) projected = { payout: r.withdraw, subscription: r.subscriptionDeducted, rounding: r.roundingToReserve, left: bal - r.subscriptionDeducted - r.withdraw - r.roundingToReserve }; }
     return { memberId, name: m.name, phone: m.phone || "", year: cyc.year, projected, from: cyc.openedDate, to, closed: !!cyc.closedDate, opening, rows, closing: bal, totals: tot, loans, subscriptionPaid: subPaid, subscriptionAmount: (((db.policy || []).find((p) => p.id === "subscription-policy") || {}).amount > 0 ? Number(((db.policy || []).find((p) => p.id === "subscription-policy") || {}).amount) : 5000), shareOutDate: ((db.shareOutEvents || []).find((e) => e.year === cyc.year) || {}).date || "", guarantees: (db.guarantees || []).filter((g) => g.guarantorId === memberId && L.liveGuarantee(g) && L.guaranteeRemaining(g) > 0).map((g) => ({ loanId: g.loanId, borrower: ((db.members || []).find((x) => x.id === ((db.loans || []).find((l) => l.id === g.loanId) || {}).memberId) || {}).name || "", amount: L.guaranteeRemaining(g) })), paidOut: tot.shareOut, ref: "YE-" + cyc.year + "-" + memberId.replace(/^SOB-/, "") };
   }
-  const all = (db, year, ids) => { const set = ids && ids.length ? new Set(ids) : null; return (db.members || []).filter((m) => m.status !== "Inactive" && (!set || set.has(m.id))).map((m) => slip(db, m.id, year)).filter((s) => s.rows.length || s.opening || s.closing); };
+  /* every statement of a year. The share-out preview is worked out ONCE for everybody (not once per member), inside one ledger index, so 100+ members stay fast */
+  const all = (db, year, ids) => L.indexed(db, () => { const set = ids && ids.length ? new Set(ids) : null, cyc = FY.table(db).find((c) => c.year === Number(year)), CY = cycleMod(); let pv = null;
+    if (cyc && CY && !(db.shareOutEvents || []).some((e) => e.year === cyc.year)) { try { pv = CY.previewShareOut(db, cyc.year, cyc.closedDate || D.todayISO()).rows; } catch (e) { pv = null; } }
+    return (db.members || []).filter((m) => m.status !== "Inactive" && (!set || set.has(m.id))).map((m) => slip(db, m.id, year, pv || undefined)).filter((s) => s.rows.length || s.opening || s.closing); });
 
   /* ---------- the printed page ---------- */
   /* the words of a statement, as plain data: the printed page and the downloaded PDF are both made from these, so they always say the same thing */
