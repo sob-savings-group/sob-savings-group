@@ -11,6 +11,7 @@
     const main = db.transactions.slice(n0).reverse().find((t) => /^Loan Disbursement/.test(t.type)); if (!main) throw new Error("INVALID: no loan payout was recorded, so no bank charge was added");
     G.addBankCharge(db, ctx, main, chg);
   }
+  const createEntryNow = (db, ctx, a) => G.createEntry(db, ctx, { date: a.date, memberId: a.memberId, amount: a.amount, type: a.type, purpose: a.purpose, loanId: a.loanId, receipt: a.receipt, reference: a.reference || undefined, bankCharge: a.type === "Withdraw" ? a.bankCharge : 0, chargedTo: a.chargedTo });
   const COMMANDS = {
     setMessageTemplate: (db, ctx, a) => TPL.set(db, ctx, a),
     saveQuickMessage: (db, ctx, a) => TPL.saveQuick(db, ctx, a),
@@ -19,7 +20,8 @@
     setContentStatus: (db, ctx, a) => CT.setStatus(db, ctx, a),
     loadStarterContent: (db, ctx) => CT.loadStarter(db, ctx, SEED),
     createEntries: (db, ctx, a) => BT.apply(db, ctx, a.entries, { acceptWarnings: a.acceptWarnings }),   // many ledger lines in one go: all saved or none
-    createEntry: (db, ctx, a) => G.createEntry(db, ctx, { date: a.date, memberId: a.memberId, amount: a.amount, type: a.type, purpose: a.purpose, loanId: a.loanId, receipt: a.receipt, reference: a.reference || undefined, bankCharge: a.type === "Withdraw" ? a.bankCharge : 0, chargedTo: a.chargedTo }),
+    createEntry: (db, ctx, a) => { const t = createEntryNow(db, ctx, a); try { C.afterDeposit(db, ctx, t); } catch (e) { /* the subscription is then taken at the share-out instead */ } return t; },
+    setSubscriptionPolicy: (db, ctx, a) => C.setSubscriptionPolicy(db, ctx, a),
 
     /* OUTSTANDING ENTRIES: records the owner has confirmed but not yet entered, supplied as a PRIVATE file (never in the repository). Everything goes through the
        existing rules: Savings and Loan Repayment post with their original date (repayments through repayLoan, so the loan, its owner, its start date and the outstanding
@@ -153,7 +155,12 @@
     markLoanDateUnknown: (db, ctx, a) => RC.markLoanDateUnknown(db, ctx, a.loanId, a.reason, a.evidence),
     recordLoanComponents: (db, ctx, a) => RC.recordLoanComponents(db, ctx, a.loanId, a.components, a.reason, a.evidence),
     correctEntryDate: (db, ctx, a) => RC.correctEntryDate(db, ctx, a.id, a.date, a.reason, a.evidence),
-    executeShareOut: (db, ctx, a) => C.executeShareOut(db, ctx, a.year, { date: a.date, force: a.force, reason: a.reason }),
+    executeShareOut: (db, ctx, a) => {
+      /* the wizard's checks are enforced here too, not only on screen: a critical problem stops the share-out unless an authorised officer gives a reason */
+      const v = C.validateShareOut(db, a.year, a.date || ctx.today), blocking = v.issues.filter((i) => i.level === "critical" && i.code !== "NOT_DECEMBER" && i.code !== "ALREADY_EXECUTED" && i.code !== "YEAR_CLOSED");
+      if (blocking.length && !(a.overrideReason && String(a.overrideReason).trim().length >= 10)) throw new Error("BLOCKED: " + blocking[0].text + " (an authorised officer may continue by giving a reason of at least 10 characters)");
+      return C.executeShareOut(db, ctx, a.year, { date: a.date, force: a.force, reason: a.reason, overrideReason: a.overrideReason });
+    },
     requestAirtime: (db, ctx, a) => AT.request(db, ctx, { memberId: a.memberId, amount: a.amount, phone: a.phone }),
     fulfilAirtime: (db, ctx, a) => AT.fulfil(db, ctx, a.id),
     rejectAirtime: (db, ctx, a) => AT.reject(db, ctx, a.id, a.reason),
@@ -229,6 +236,7 @@
      result of a trial run, and approveRequest alone (Chairperson only, never the requester) executes it. Routine savings deposits and loan repayments are not gated. */
   const GATED = {
     setMessageTemplate: { perm: "notify.manage", label: "Change the wording of an automatic message" },
+    setSubscriptionPolicy: { perm: "policy.manage", label: "Change the annual subscription amount or when it is taken" },
     voidEntry: { perm: "ledger.void", label: "Void a transaction" }, restoreEntry: { perm: "ledger.restore", label: "Restore a voided transaction" },
     voidLoan: { perm: "loan.reverse", label: "Void a loan" }, restoreLoan: { perm: "ledger.restore", label: "Restore a voided loan" },
     correctLoan: { perm: "loan.editInterest", label: "Correct a loan (restore, monthly interest, lock)" },
@@ -271,6 +279,7 @@
     if (name === "confirmFYProfit") return "Verify FY" + a.year + " group profit as UGX " + a.amount;
     if (name === "recordBroughtForward") return "Balance Brought Forward UGX " + a.amount + " for " + a.memberId + " into FY" + a.year;
     if (name === "voidBroughtForward") return "Void Balance Brought Forward " + a.id;
+    if (name === "setSubscriptionPolicy") return "Annual subscription UGX " + (a.amount == null ? "(unchanged)" : a.amount) + (a.timing ? ", taken " + ((C.TIMINGS || {})[a.timing] || a.timing).toLowerCase() : "");
     if (name === "openReserve") return "Reserve opening balance UGX " + a.amount + " on " + a.date;
     if (name === "transferToReserve") return "Move UGX " + a.amount + " of FY" + (a.year || "") + " unallocated profit to the General Reserve Fund";
     if (name === "utilizeReserve") return "Use UGX " + a.amount + " from the General Reserve Fund: " + a.purpose;

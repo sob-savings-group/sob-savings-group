@@ -870,3 +870,12 @@ body:has(.login){background:linear-gradient(160deg,#1239a8 0,#2b64f5 100%);backg
 .lg-head{background:none}.lg-head .tag{color:#dbe5ff}.login .help{color:#dbe5ff}
 .card.login .lg-body button:not(.primary),.card.login .linkbtn{background:#fff;border-color:#c3d0f2;color:#1b4fd8}
 #pin-toggle,#welcome-box .linkbtn,.login .linkbtn{background:#fff!important;border-color:#c3d0f2!important;color:#1b4fd8!important}
+
+/* share-out wizard */
+.so-steps{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 12px}
+.so-step{font-size:12px;padding:5px 9px;border-radius:999px;border:1px solid var(--line,#d9d2e3);color:var(--mute,#6b6478);background:transparent}
+.so-step.on{background:#5b2a86;color:#fff;border-color:#5b2a86;font-weight:700}
+.so-step.done{border-color:#2e7d4f;color:#2e7d4f}
+.so-issue{padding:8px 0;border-top:1px solid var(--line,#e6e0ee);line-height:1.4}
+.so-issue:first-of-type{border-top:0}
+.so-issue.critical{color:#8a1c1c}

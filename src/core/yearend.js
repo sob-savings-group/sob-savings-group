@@ -33,7 +33,7 @@
     });
     const loans = L.activeLoans(db).filter((l) => l.memberId === memberId && D.isISO(l.date) && l.date <= to).map((l) => ({ id: l.id, owed: Math.max(0, L.loanOutstanding(l, db, to)) })).filter((l) => l.owed > 0);
     const subPaid = L.activeTransactions(db).some((t) => t.type === "Subscription" && t.memberId === memberId && Number(t.forYear) === cyc.year);
-    return { memberId, name: m.name, phone: m.phone || "", year: cyc.year, from: cyc.openedDate, to, closed: !!cyc.closedDate, opening, rows, closing: bal, totals: tot, loans, subscriptionPaid: subPaid, paidOut: tot.shareOut, ref: "YE-" + cyc.year + "-" + memberId.replace(/^SOB-/, "") };
+    return { memberId, name: m.name, phone: m.phone || "", year: cyc.year, from: cyc.openedDate, to, closed: !!cyc.closedDate, opening, rows, closing: bal, totals: tot, loans, subscriptionPaid: subPaid, subscriptionAmount: (((db.policy || []).find((p) => p.id === "subscription-policy") || {}).amount > 0 ? Number(((db.policy || []).find((p) => p.id === "subscription-policy") || {}).amount) : 5000), shareOutDate: ((db.shareOutEvents || []).find((e) => e.year === cyc.year) || {}).date || "", guarantees: (db.guarantees || []).filter((g) => g.guarantorId === memberId && L.liveGuarantee(g) && L.guaranteeRemaining(g) > 0).map((g) => ({ loanId: g.loanId, borrower: ((db.members || []).find((x) => x.id === ((db.loans || []).find((l) => l.id === g.loanId) || {}).memberId) || {}).name || "", amount: L.guaranteeRemaining(g) })), paidOut: tot.shareOut, ref: "YE-" + cyc.year + "-" + memberId.replace(/^SOB-/, "") };
   }
   const all = (db, year, ids) => { const set = ids && ids.length ? new Set(ids) : null; return (db.members || []).filter((m) => m.status !== "Inactive" && (!set || set.has(m.id))).map((m) => slip(db, m.id, year)).filter((s) => s.rows.length || s.opening || s.closing); };
 
@@ -43,13 +43,14 @@
     const t = s.totals, line = (k, v) => "<tr><td>" + k + '</td><td class="n">' + v + "</td></tr>";
     const sum = line("Brought forward", num(s.opening)) + line("Saved in the year", num(t.saved)) + (t.profit ? line("Profit share", num(t.profit)) : "") + (t.withdrawn ? line("Withdrawals", "-" + num(t.withdrawn)) : "") + (t.charges ? line("Bank charges", "-" + num(t.charges)) : "") + (t.subscription ? line("Subscription deducted", "-" + num(t.subscription)) : "") + line("<b>Paid out at share-out</b>", "<b>" + num(t.shareOut) + "</b>") + line("Left in the account", num(s.closing));
     const owes = s.loans.length ? '<div class="note">Loan still owed after the share-out: ' + s.loans.map((l) => esc(l.id) + " UGX " + num(l.owed)).join("; ") + ". It stays payable.</div>" : "";
-    const unpaid = !s.subscriptionPaid ? '<div class="note">The annual subscription (UGX 5,000) for ' + s.year + " is not yet fully paid.</div>" : "";
+    const unpaid = !s.subscriptionPaid ? '<div class="note">The annual subscription (UGX ' + num(s.subscriptionAmount) + ") for " + s.year + " is not yet fully paid.</div>" : "";
+    const guar = s.guarantees.length ? '<div class="note">Guarantor: your savings of UGX ' + num(s.guarantees.reduce((a, g) => a + g.amount, 0)) + " stay in the account for " + s.guarantees.map((g) => esc(g.loanId) + (g.borrower ? " (" + esc(g.borrower) + ")" : "") + " UGX " + num(g.amount)).join("; ") + " until repayments release them.</div>" : "";
     return '<section class="slip' + (big ? " big" : "") + (copy === "admin" ? " adm" : "") + '"><div class="rib">' + (copy === "admin" ? "ADMINISTRATION COPY" : "MEMBER COPY") + '</div>' +
       '<div class="hd"><i class="lg sh"></i><i class="lg eg"></i><b>SONS OF BETHEL SAVINGS GROUP</b><span>Final statement - Financial Year ' + s.year + "</span></div>" +
       '<div class="who"><b>' + esc(s.name) + "</b> &nbsp; " + (showId === false ? "" : esc(s.memberId)) + (s.phone ? " &nbsp; " + esc(s.phone) : "") + '<span class="per">' + esc(D.toDisplay(s.from)) + " to " + esc(D.toDisplay(s.to)) + "</span></div>" +
       '<table class="tx"><thead><tr><th>Date</th><th>Details</th><th class="n">Savings</th><th class="n">Loan</th><th class="n">Balance</th></tr></thead><tbody>' + (s.opening ? '<tr><td></td><td>Brought forward</td><td></td><td></td><td class="n">' + num(s.opening) + "</td></tr>" : "") + (rows || '<tr><td colspan="5">No entries in this year.</td></tr>') + "</tbody></table>" +
-      '<table class="sm">' + sum + "</table>" + owes + unpaid +
-      '<div class="ack">I acknowledge that I have received <b>UGX ' + num(s.paidOut) + "</b> as my share-out for Financial Year " + s.year + ", and that the entries above are correct.</div>" +
+      '<table class="sm">' + sum + "</table>" + owes + guar + unpaid +
+      '<div class="ack">I acknowledge that I have received <b>UGX ' + num(s.paidOut) + "</b> as my share-out" + (s.shareOutDate ? " of " + esc(D.toDisplay(s.shareOutDate)) : "") + " for Financial Year " + s.year + ", and that the entries above are correct.</div>" +
       '<div class="sig"><div><i></i>Member signature</div><div><i></i>Date</div><div><i></i>' + (copy === "admin" ? "Paid by (officer)" : "Officer signature") + "</div></div>" +
       '<div class="ref">' + (showId === false ? "Final statement " + s.year : esc(s.ref)) + (s.closed ? "" : " - year still open: not final") + "</div></section>";
   }

@@ -810,15 +810,65 @@ add("Pay from savings", G.can(c, "loan.repay") && loan.status === "Active" && !l
     return h("div", null, h("div", { class: "grid" }, Card("Collected", ugx(c.collected), "of " + ugx(c.expected)), Card("Paid", String(c.paid.length)), Card("Unpaid", String(c.unpaid.length))),
       Table([{ label: "Member", m: "t", render: (m) => m.name }, { label: "Status", m: "b", render: (m) => c.paid.includes(m.id) ? badge("Paid", "ok") : badge("Unpaid", "bad") }, { label: "", m: "v", render: (m) => !c.paid.includes(m.id) && G.can(ctx(), "subscription.record") ? h("button", { "data-sub": m.id, onclick: (e) => { e.stopPropagation(); Form("Subscription — " + m.name, [{ name: "year", label: "Subscription year", type: "number", value: y }, dateF("date", "Date paid (today unless you change it)")], act(async (f) => commit("recordSubscription", { memberId: m.id, year: Number(f.year), date: f.date }), "Subscription recorded"), "Record UGX 5,000"); } }, "Record UGX 5,000") : null }], st.db.members.filter((m) => m.status !== "Inactive")));
   }
+  /* ---------- THE SHARE-OUT WIZARD: 1 Checks, 2 Preview, 3 Confirm, 4 Run, 5 Final statements, 6 Summary. Nothing is posted until step 4. ---------- */
+  const SO_STEPS = ["Checks", "Preview", "Confirm", "Run", "Statements", "Summary"], SO_ABSOLUTE = ["YEAR_CLOSED", "ALREADY_EXECUTED", "NO_MEMBERS"];
+  function subscriptionPanel() {
+    const sp = C.subscriptionPolicy(st.db), canP = G.can(ctx(), "policy.manage");
+    return h("div", { class: "card", id: "sub-policy" }, h("h3", { class: "sec" }, "Annual subscription"),
+      h("p", null, "UGX " + num(sp.amount) + " a year, taken " + sp.timings[sp.timing].toLowerCase() + ". Whatever is still unpaid at the share-out is taken from the member's savings (never below zero, never from savings held for a guarantee). A member who paid it separately is not charged again."),
+      canP ? h("div", { class: "row" }, h("button", { id: "sub-edit", onclick: () => Form("Annual subscription", [{ name: "amount", label: "Amount (UGX)", type: "number", value: sp.amount }, { name: "timing", label: "When it is taken", options: Object.keys(sp.timings).map((k) => ({ value: k, label: sp.timings[k] })), value: sp.timing }, { name: "reason", label: "Reason for the change" }],
+        act(async (f) => commit("setSubscriptionPolicy", { amount: Number(f.amount), timing: f.timing, reason: f.reason }), "Saved"), "Save") }, "Change amount or timing")) : null);
+  }
   function shareout() {
-    const cur = FYM.current(st.db), y = cur ? cur.year : Number(today().slice(0, 4)), p = C.previewShareOut(st.db, y, today());
-    const done = (st.db.shareOutEvents || []).find((e) => e.year === y);
-    return h("div", null, null,
-      h("div", { class: "grid" }, Card("To withdraw now", ugx(p.totals.withdrawable), "After guarantee commitments"), Card("Of which loan-holders", ugx(p.totals.withdrawableByLoanHolders), "Loans stay payable"), Card("Committed, stays in account", ugx(p.totals.committedRetained), p.totals.guaranteesAtRisk + " guarantor(s)"), Card("Profit-eligible members", String(p.totals.eligibleMembers)), Card("Excluded (outstanding loan)", String(p.totals.excludedMembers))),
-      Table([{ label: "Member", key: "name" }, { label: "Actual savings", num: 1, render: (r) => num(r.savings) }, { label: "Committed", num: 1, render: (r) => num(r.committed) }, { label: "Available", num: 1, render: (r) => num(r.available) }, { label: "Withdraws", num: 1, render: (r) => num(r.withdraw) }, { label: "Subscription", num: 1, render: (r) => num(r.subscriptionDeducted) + (r.subscriptionUnpaid ? " (" + num(r.subscriptionUnpaid) + " unpaid)" : "") }, { label: "Stays", num: 1, render: (r) => num(r.retained) }, { label: "Loan owed", num: 1, render: (r) => num(r.outstandingLoan) }, { label: "Action", key: "savingsAction" }], p.rows, (r) => openMember(r.memberId)),
-      done ? h("p", { class: "mute" }, "Share-out for " + y + " executed on " + D.toDisplay(done.date) + ".") : G.can(ctx(), "shareout.execute") ? h("div", { class: "row" }, h("button", { class: "danger", id: "exec-shareout", onclick: act(async () => { if (!confirm("Execute the " + y + " share-out? This closes the year.")) return; await commit("executeShareOut", { year: y }); }, "Share-out executed") }, "Execute share-out " + y)) : null,
-      h("p", { class: "mute" }, "At the share-out each member who has not paid the UGX 5,000 annual subscription has it taken from the savings they withdraw (new members too, never below zero, never from savings held for a guarantee)."),
-      finalStatements());
+    const cur = FYM.current(st.db), y = cur ? cur.year : Number(today().slice(0, 4)), can = G.can(ctx(), "shareout.execute"), events = st.db.shareOutEvents || [], eventOf = (yr) => events.find((e) => e.year === Number(yr));
+    const last0 = events.slice().sort((a, b) => b.year - a.year)[0], fresh = last0 && last0.date >= D.addDays(today(), -60);   // a share-out in the last 60 days: open on its statements and summary, not on a new run
+    const w = st.so = st.so || (fresh ? { step: 5, date: today(), override: "", sure: false, sentYear: last0.year, pending: false } : { step: 1, date: today(), override: "", sure: false, sentYear: null, pending: false });   // one object kept across redraws, so the buttons always change the live state
+    if (w.sentYear && eventOf(w.sentYear) && w.step < 5) { w.step = 5; w.pending = false; }
+    const last = events.slice().sort((a, b) => b.year - a.year)[0], go = (n) => () => { w.step = n; render(); };
+    const nav = (back, next, nextLabel, nextAttr) => h("div", { class: "row" }, back ? h("button", { id: "so-back", onclick: go(back) }, "Back") : null, next ? h("button", Object.assign({ class: "primary", id: "so-next" }, nextAttr || {}, { onclick: go(next) }), nextLabel || "Continue") : null);
+    const stepper = h("div", { class: "so-steps", id: "so-steps" }, SO_STEPS.map((l, k) => h("span", { class: "so-step" + (k + 1 === w.step ? " on" : k + 1 < w.step ? " done" : ""), "data-step": k + 1 }, (k + 1) + " " + l)));
+    const names = (ids) => ids.slice(0, 8).map((id) => nameOf(id)).join(", ") + (ids.length > 8 ? " and " + (ids.length - 8) + " more" : "");
+    let body;
+    if (w.step <= 4 && !cur) body = h("div", { class: "card" }, h("p", { class: "mute" }, "Define the financial years first (Financial Years screen). The share-out is done for the open year."));
+    else if (w.step === 1) {
+      const v = C.validateShareOut(st.db, y, w.date), crit = v.issues.filter((i) => i.level === "critical"), hard = crit.some((i) => SO_ABSOLUTE.includes(i.code)), need = crit.length && !hard;
+      const okReason = () => String(w.override || "").trim().length >= 10, next = h("button", { class: "primary", id: "so-next", onclick: go(2) }, "Continue to the preview");
+      const sync = () => { next.disabled = !(!crit.length || (need && okReason())); }; sync();
+      const lv = { critical: ["Must fix", "bad"], warning: ["Check", "warn"], info: ["Note", "mute"] };
+      body = h("div", null, h("div", { class: "card", id: "so-checks" }, h("h2", { class: "sec" }, "Step 1 · Checks for Financial Year " + y),
+        h("label", { class: "fld" }, "Share-out date", h("input", { type: "date", id: "so-date", value: w.date, onchange: (e) => { w.date = e.target.value; render(); } })),
+        v.issues.length ? v.issues.map((i) => h("div", { class: "so-issue " + i.level, "data-code": i.code }, badge(lv[i.level][0], lv[i.level][1]), " ", i.text, i.memberIds.length ? h("div", { class: "mute" }, names(i.memberIds)) : null)) : h("p", null, "Nothing to report. Everything is in order."),
+        crit.length ? (hard ? h("p", { class: "blocked" }, "This cannot continue.") : h("div", null, h("p", { class: "blocked" }, "A critical check failed. An authorised officer may continue by giving a reason."), h("label", { class: "fld" }, "Reason to continue (at least 10 characters)", h("textarea", { id: "so-override", rows: 2, oninput: (e) => { w.override = e.target.value; sync(); } }, w.override)))) : null),
+        subscriptionPanel(), h("div", { class: "row" }, next));
+    } else if (w.step === 2) {
+      const p = C.previewShareOut(st.db, y, w.date), tot = (k) => p.rows.reduce((a, r) => a + (Number(r[k]) || 0), 0);
+      body = h("div", null, h("h2", { class: "sec" }, "Step 2 · Preview for every member"),
+        h("div", { class: "grid" }, Card("Members", String(p.rows.length)), Card("Total savings", ugx(tot("savings"))), Card("Subscriptions taken", ugx(p.totals.subscriptionsDeducted), p.totals.subscriptionsDeductedCount + " member(s)"), Card("Guaranteed, retained", ugx(p.totals.committedRetained), p.totals.guaranteesAtRisk + " guarantor(s)"), Card("Final payable", ugx(p.totals.withdrawable)), Card("Excluded from profit", String(p.totals.excludedMembers), "Owe a loan")),
+        Table([{ label: "Member", key: "name" }, { label: "Total savings", num: 1, render: (r) => num(r.savings) }, { label: "Subscription", num: 1, render: (r) => num(r.subscriptionDeducted) + (r.subscriptionUnpaid ? " (" + num(r.subscriptionUnpaid) + " unpaid)" : "") }, { label: "Guaranteed, retained", num: 1, render: (r) => num(r.retained) }, { label: "Free amount", num: 1, render: (r) => num(r.available) }, { label: "Loan", render: (r) => r.outstandingLoan > 0 ? "Owes " + num(r.outstandingLoan) : "None" }, { label: "Profit", render: (r) => r.eligibleForProfit ? "Eligible" : "Excluded" }, { label: "Final payable", num: 1, render: (r) => num(r.withdraw) }], p.rows, (r) => openMember(r.memberId)),
+        nav(1, 3, "Continue to confirmation"));
+    } else if (w.step === 3) {
+      const ready = h("button", { class: "primary", id: "so-next", onclick: go(4) }, "I confirm: go to the final step"); ready.disabled = !w.sure;
+      body = h("div", { class: "card", id: "so-confirm" }, h("h2", { class: "sec" }, "Step 3 · Final confirmation"), h("p", null, "Share-out of Financial Year " + y + " on " + D.toDisplay(w.date) + ". Please read:"),
+        h("ul", null, h("li", null, "Permanent accounting entries will be created."), h("li", null, "Existing records are never deleted."), h("li", null, "Financial Year " + y + " will be closed."), h("li", null, "It can only be done once for this financial year."), h("li", null, "Profit is NOT part of this: it stays a separate step approved by the Chairperson.")),
+        can ? h("label", { class: "fld" }, h("input", { type: "checkbox", id: "so-sure", checked: !!w.sure, onchange: (e) => { w.sure = e.target.checked; ready.disabled = !w.sure; } }), " I have read this and I am authorised to confirm it.") : h("p", { class: "mute" }, "Only an authorised officer can confirm and run the share-out."),
+        h("div", { class: "row" }, h("button", { id: "so-back", onclick: go(2) }, "Back"), can ? ready : null));
+    } else if (w.step === 4) {
+      const v = C.validateShareOut(st.db, y, w.date), crit = v.issues.filter((i) => i.level === "critical"), notDec = crit.some((i) => i.code === "NOT_DECEMBER");
+      const run = act(async () => { const a = { year: y, date: w.date }; if (crit.length && w.override) { a.overrideReason = w.override.trim(); if (notDec) { a.force = true; a.reason = w.override.trim(); } } const r = await commit("executeShareOut", a); w.sentYear = y; if (st.sentForApproval || (r && r.pendingApproval)) w.pending = true; else { w.step = 5; w.pending = false; } render(); }, "Share-out executed");
+      body = h("div", { class: "card", id: "so-run" }, h("h2", { class: "sec" }, "Step 4 · Run the share-out"),
+        w.pending ? h("p", { class: "blocked", id: "so-pending" }, "Sent to the Chairperson. Nothing is posted until a different person approves it (see Approvals). When it is approved, the final statements and the summary appear here.") : h("p", null, "This posts every member's share-out, takes the subscriptions, keeps the guaranteed amounts in their accounts, closes Financial Year " + y + " and records it all in the audit trail."),
+        h("div", { class: "row" }, h("button", { id: "so-back", onclick: go(3) }, "Back"), can && !w.pending ? h("button", { class: "danger", id: "exec-shareout", onclick: run }, "Execute share-out " + y) : null));
+    } else if (w.step === 5) {
+      const yr = w.sentYear || (last && last.year); if (yr) st.ye = Object.assign(st.ye || {}, { year: yr });
+      body = h("div", null, h("h2", { class: "sec" }, "Step 5 · Final statements"), finalStatements(), h("div", { class: "row" }, h("button", { class: "primary", id: "so-next", onclick: go(6) }, "Continue to the summary")));
+    } else {
+      const yr = w.sentYear || (last && last.year), sm = yr ? C.completionSummary(st.db, yr) : null;
+      body = !sm ? h("div", { class: "card" }, h("p", { class: "mute" }, "No share-out has been done yet.")) : h("div", { id: "so-summary" }, h("h2", { class: "sec" }, "Step 6 · Summary of the " + sm.year + " share-out"), h("p", { class: "mute" }, "Done on " + D.toDisplay(sm.date) + " by " + sm.executedBy + "."),
+        h("div", { class: "grid" }, Card("Members processed", String(sm.membersProcessed)), Card("Total savings paid", ugx(sm.totalSavingsPaid)), Card("Subscriptions deducted", ugx(sm.subscriptionsDeducted), sm.subscriptionsDeductedCount + " member(s)"), Card("Guaranteed, retained", ugx(sm.guaranteedRetained), sm.guaranteedRetainedCount + " member(s)"), Card("Outstanding loans", String(sm.loanHolders.length), "Members who still owe"), Card("Excluded from profit", String(sm.excludedFromProfit.length)), sm.subscriptionsOutstanding ? Card("Subscriptions still owing", ugx(sm.subscriptionsOutstanding)) : null),
+        h("h3", { class: "sec" }, "Exceptions to follow up"), sm.exceptions.length ? Table([{ label: "Member", render: (r) => nameOf(r.memberId) }, { label: "Follow-up", render: (r) => r.text }], sm.exceptions, (r) => openMember(r.memberId)) : h("p", { class: "mute" }, "None."),
+        h("div", { class: "row" }, h("button", { id: "so-back", onclick: go(5) }, "Back to the statements"), h("button", { class: "primary", id: "so-done", onclick: () => { st.so = { step: 1, date: today(), override: "", sure: false, sentYear: null, pending: false }; render(); } }, "Done")));
+    }
+    return h("div", { id: "shareout-wizard" }, stepper, body, w.step === 1 && last ? h("div", { class: "row" }, h("button", { id: "so-last", onclick: () => { w.sentYear = last.year; w.step = 6; render(); } }, "View the " + last.year + " share-out summary")) : null, w.step <= 4 && w.step !== 2 ? finalStatements() : null);
   }
   /* FINAL STATEMENTS: one signed statement per member for a closed financial year, four to an A4 page; every statement is printed twice, a member copy and an administration copy. */
   function finalStatements() {

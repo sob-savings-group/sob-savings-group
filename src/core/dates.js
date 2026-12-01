@@ -38,7 +38,7 @@
   const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   const longDate = (s) => (isISO(s) ? Number(s.slice(8, 10)) + " " + MONTHS[Number(s.slice(5, 7)) - 1] + " " + s.slice(0, 4) : "");
   const lastDayOfMonth = (y, m) => fmt(new Date(Date.UTC(y, m, 0)));
-  const PERIOD_PRESETS = [["month", "This month"], ["lastMonth", "Last month"], ["quarter", "This quarter"], ["year", "This financial year"], ["lastYear", "Last financial year"], ["all", "All time"], ["custom", "Custom"]];
+  const PERIOD_PRESETS = [["today", "Today"], ["yesterday", "Yesterday"], ["week", "This week"], ["month", "This month"], ["lastMonth", "Last month"], ["quarter", "This quarter"], ["year", "This financial year"], ["lastYear", "Last financial year"], ["all", "All time"], ["custom", "Custom"]];
   function describePeriod(p) {
     if (p.key === "all" || !p.from) return "Start of records – " + longDate(p.to);
     return p.from === p.to ? longDate(p.to) : longDate(p.from) + " – " + longDate(p.to);
@@ -51,6 +51,9 @@
     if (key === "quarter") return "Quarter " + (Math.floor((Number(from.slice(5, 7)) - 1) / 3) + 1) + " " + from.slice(0, 4) + " (" + MONTH_NAMES[Number(from.slice(5, 7)) - 1] + " – " + MONTH_NAMES[Number(from.slice(5, 7)) + 1] + ")";
     if (key === "year" || key === "lastYear") return "Calendar year " + from.slice(0, 4);
     if (key === "all") return "All records";
+    if (key === "today") return "Today, " + longDate(from);
+    if (key === "yesterday") return "Yesterday, " + longDate(from);
+    if (key === "week") return "This week (from " + longDate(from) + ")";
     return "Custom dates";
   }
   function makePeriod(key, from, to, today) {
@@ -70,6 +73,9 @@
   function presetPeriod(key, today, years) {
     today = today || todayISO();
     if (key === "year" || key === "lastYear") { const f = fyPreset(key, today, years); if (f) return f; } const y = Number(today.slice(0, 4)), m = Number(today.slice(5, 7)), pad = (n) => String(n).padStart(2, "0");
+    if (key === "today") return makePeriod(key, today, today, today);
+    if (key === "yesterday") { const yd = addDays(today, -1); return makePeriod(key, yd, yd, today); }
+    if (key === "week") { const wd = (parse(today).getUTCDay() + 6) % 7; return makePeriod(key, addDays(today, -wd), today, today); }   // the week starts on Monday
     if (key === "month") return makePeriod(key, y + "-" + pad(m) + "-01", today, today);
     if (key === "lastMonth") { const ly = m === 1 ? y - 1 : y, lm = m === 1 ? 12 : m - 1; return makePeriod(key, ly + "-" + pad(lm) + "-01", lastDayOfMonth(ly, lm), today); }
     if (key === "quarter") { const qm = Math.floor((m - 1) / 3) * 3 + 1; return makePeriod(key, y + "-" + pad(qm) + "-01", today, today); }
