@@ -16,10 +16,12 @@
   const current = (db) => { const t = table(db); return t.filter((c) => c.status !== "Closed").pop() || t[t.length - 1] || null; };
 
   /* The financial year a ledger entry belongs to. Null only when no years are registered yet. */
+  /* a savings offset against a loan, and its matching loan repayment, recorded on the share-out day, settle the year that ends that day (they are not new-year activity) */
+  const isOffsetPair = (t) => t.type === "Savings Offset" || /^OFFSET\|/.test(String(t.sourceRef || ""));
   function yearOfEntry(db, t, tb) {
     tb = tb || table(db); if (!tb.length) return null; const d = t.date;
     for (const c of tb) {
-      const inside = d >= c.openedDate && (!c.closedDate || d < c.closedDate), settles = !!c.closedDate && d === c.closedDate && (SETTLEMENT.includes(t.type) || !!t.deductedAtShareOut);
+      const inside = d >= c.openedDate && (!c.closedDate || d < c.closedDate), settles = !!c.closedDate && d === c.closedDate && (SETTLEMENT.includes(t.type) || !!t.deductedAtShareOut || isOffsetPair(t));
       if (inside || settles) return c.year;
     }
     return d < tb[0].openedDate ? tb[0].year : tb[tb.length - 1].year;

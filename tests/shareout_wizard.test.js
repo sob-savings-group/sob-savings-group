@@ -38,4 +38,11 @@ t("members are paid whole notes: the part under UGX 1,000 goes to the reserve, o
   assert.strictEqual(RS.balance(db), 400, "the reserve received exactly the rounding"); assert(db.reserveFund.some((x) => x.kind === "ROUNDING" && x.amount === 400)); assert.strictEqual(C.completionSummary(db, 2026).roundedToReserve, 400);
   const sl = YE.slip(db, A.id, 2026); assert.strictEqual(sl.closing, 0, "the statement balances to zero"); assert(sl.rows.some((r) => /Under UGX 1,000/.test(r.details)), "a small line shows it"); assert.strictEqual(sl.totals.rounding, 400);
   assert.strictEqual(INT.check(db, "2026-12-19").issues ? INT.check(db, "2026-12-19").issues.filter((i) => i.severity === "critical" || i.level === "critical").length : 0, 0, "no integrity alarm"); });
+t("a settlement made on last year's share-out day stays in last year, so a member with no activity this year has no statement", () => { const db = { members: [], transactions: [], loans: [], auditLog: [], guarantees: [], policy: [], yearCycles: [], approvalRequests: [], reminders: [], schemaVersion: 2, seq: 0 };
+  const A = G.addMember(db, at("Admin"), { name: "Quiet", regDate: "2024-01-02", phone: "0772111009" }), B = G.addMember(db, at("Admin"), { name: "Active", regDate: "2024-01-02", phone: "0772111010" });
+  FY.defineFinancialYears(db, at("Admin"), { years: [{ year: 2025, openedDate: "2024-12-01", closedDate: "2025-12-21", evidence: "t" }, { year: 2026, openedDate: "2025-12-21", closedDate: null, evidence: "t" }] });
+  db.transactions.push({ id: "T1", memberId: A.id, date: "2025-12-21", type: "Savings Offset", amount: 77500, purpose: "offset", offsetLoanId: "X" }, { id: "T2", memberId: A.id, date: "2025-12-21", type: "Historical Loan Repayment", amount: 77500, sourceRef: "OFFSET|X", purpose: "by savings offset" });
+  CMD.run(db, at("Admin"), "createEntry", { date: "2026-03-01", memberId: B.id, amount: 50000, type: "Savings" }); const YE = require("../src/core/yearend.js");
+  assert.strictEqual(FY.yearOfEntry(db, db.transactions[0]), 2025); assert.strictEqual(FY.yearOfEntry(db, db.transactions[1]), 2025);
+  assert.deepStrictEqual(YE.all(db, 2026).map((x) => x.memberId), [B.id], "only the member who did something this year"); });
 console.log(n + " share-out wizard tests passed");
