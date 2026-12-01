@@ -45,4 +45,7 @@ t("a settlement made on last year's share-out day stays in last year, so a membe
   CMD.run(db, at("Admin"), "createEntry", { date: "2026-03-01", memberId: B.id, amount: 50000, type: "Savings" }); const YE = require("../src/core/yearend.js");
   assert.strictEqual(FY.yearOfEntry(db, db.transactions[0]), 2025); assert.strictEqual(FY.yearOfEntry(db, db.transactions[1]), 2025);
   assert.deepStrictEqual(YE.all(db, 2026).map((x) => x.memberId), [B.id], "only the member who did something this year"); });
+t("the final statements make a real A4 PDF: four to a page, member copy then administration copy", () => { const { db } = mk(); const YE = require("../src/core/yearend.js"), PDF = require("../src/client/pdf.js"), RP = require("../src/core/reports.js");
+  const m = YE.pdfModel(db, 2026, { showId: false }); assert.strictEqual(m.slips.length, 4, "two members x two copies"); assert(m.slips.every((x) => !/SOB-0/.test(x.idLine)), "ID hidden when asked");
+  const bytes = PDF.statements(m, { logo: RP.LOGO, shield: RP.SHIELD }); assert.strictEqual(Buffer.from(bytes.slice(0, 5)).toString(), "%PDF-"); assert.strictEqual((Buffer.from(bytes).toString("latin1").match(/\/Type \/Page /g) || []).length, 2, "one page of members per copy"); });
 console.log(n + " share-out wizard tests passed");

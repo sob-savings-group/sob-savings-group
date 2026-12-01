@@ -455,18 +455,19 @@
     }));
   }
   /* Download PDF: builds the same branded document as a real PDF file and saves it straight to the device (no print dialog). */
+  const reportPdf = (rep, period) => { const meta = { generated: D.toDisplay(today()), period: period || rep.period || "As at " + D.toDisplay(today()) }, html = shownHTML(rep.printHTML ? rep.printHTML(meta) : R.toPrintHTML(rep, meta)); return { bytes: window.SOB.pdf.fromHTML(html), name: window.SOB.pdf.fileName(rep.title || "SOB_report", today()) }; };
   function downloadReport(rep, period) {
     return Busy.run("Building your PDF…", () => new Promise((res) => setTimeout(() => {
-      try {
-        const meta = { generated: D.toDisplay(today()), period: period || rep.period || "As at " + D.toDisplay(today()) };
-        const html = shownHTML(rep.printHTML ? rep.printHTML(meta) : R.toPrintHTML(rep, meta));
-        const bytes = window.SOB.pdf.fromHTML(html);
-        window.SOB.pdf.save(bytes, window.SOB.pdf.fileName(rep.title || "SOB_report", today()));
-        toast("PDF saved to your device.");
-      } catch (e) { toast("Could not build the PDF: " + (e && e.message || e), true); }
+      try { const f = reportPdf(rep, period); window.SOB.pdf.save(f.bytes, f.name); toast("PDF saved to your device."); } catch (e) { toast("Could not build the PDF: " + (e && e.message || e), true); }
       res();
     }, 30)));
   }
+  /* Share the PDF itself on WhatsApp (or any app): the phone's share sheet takes the file; where that is not available the PDF is saved and WhatsApp opens with a short message to attach it to. */
+  async function sharePdf(bytes, name, text) {
+    try { const f = new File([bytes], name, { type: "application/pdf" }); if (navigator.canShare && navigator.canShare({ files: [f] })) { await navigator.share({ files: [f], title: name.replace(/\.pdf$/i, "").replace(/_/g, " "), text }); return; } } catch (e) { if (e && e.name === "AbortError") return; }
+    window.SOB.pdf.save(bytes, name); toast("PDF saved. Attach it in WhatsApp."); waSend(text + " (PDF attached separately)");
+  }
+  const shareReport = (rep, period) => Busy.run("Preparing the PDF…", () => new Promise((res) => setTimeout(async () => { try { const f = reportPdf(rep, period); await sharePdf(f.bytes, f.name, (rep.title || "SOB report") + " - Sons of Bethel Savings Group"); } catch (e) { toast("Could not share: " + (e && e.message || e), true); } res(); }, 30)));
   /* ONE "Export / Share" button for authorised officers (Super Admin, Chairperson, Treasurer): PDF, print, WhatsApp and CSV live inside it. Members and view-only roles never see it; the permission is report.export. */
   const canExport = () => !!st.user && isStaff() && G.can(ctx(), "report.export");
   function exportMenu(o) {
@@ -477,6 +478,7 @@
     return h("button", { class: "primary", id: o.id || "export-menu", "data-export": 1, onclick: () => {
       m = Modal("Export / Share", h("div", { class: "xmenu" }, privacyToggle(),
         item("xm-dl", "download", "Download PDF", "Save a PDF to this device", { "data-dlpdf": 1 }, () => downloadReport(get(), o.period)),
+        item("xm-sharepdf", "share", "Share PDF on WhatsApp", "Sends the PDF file itself", { "data-sharepdf": 1 }, () => shareReport(get(), o.period)),
         item("xm-print", "print", "Print / Save as PDF", "Opens the print page", { "data-print": 1 }, () => printReport(get(), o.period)),
         o.wa ? item("xm-wa", "share", "Share on WhatsApp", "Opens WhatsApp with the message ready", { "data-wa": 1 }, () => waSend(o.wa())) : null,
         o.xlsx ? item("xm-xlsx", "download", "Download Excel", "An Excel workbook (.xlsx)", { "data-xlsx": 1 }, () => { const r = shownRep(get()); download(window.SOB.pdf.fileName(r.title || "SOB_report", today()).replace(/\.pdf$/i, ".xlsx"), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", window.SOB.xlsx.build(r, { generated: D.toDisplay(today()) })); toast("Excel file saved to your device."); }) : null,
@@ -874,6 +876,7 @@ add("Pay from savings", G.can(c, "loan.repay") && loan.status === "Active" && !l
   function finalStatements() {
     const YE = S.yearend, tb = FYM.table(st.db), closed = tb.slice().reverse().map((c) => ({ year: c.year, open: !(c.status === "Closed" || c.closedDate) })); if (!closed.length) return h("div", { class: "card", id: "final-statements" }, h("h2", { class: "sec" }, "Final statements for signing"), h("p", { class: "mute" }, "Define the financial years first (Financial Years screen). Then the statements for every year appear here."));
     const f = st.ye = Object.assign({ year: (closed.find((c) => !c.open) || closed[0]).year, who: "", copies: "both", per: "4", showId: "yes" }, st.ye || {});
+    const ye = () => ({ bytes: window.SOB.pdf.statements(YE.pdfModel(st.db, f.year, { ids: f.who ? [f.who] : null, copies: f.copies === "both" ? ["member", "admin"] : [f.copies], perPage: Number(f.per), showId: f.showId !== "no" }), { logo: S.reports.LOGO, shield: S.reports.SHIELD }), name: window.SOB.pdf.fileName("SOB Final statements FY" + f.year, today()) });
     const sel = (id, label, opts, val, on) => h("label", { class: "fld" }, label, h("select", { id, onchange: (e) => { on(e.target.value); } }, opts.map(([v, l]) => h("option", { value: v, selected: String(v) === String(val) }, l))));
     return h("div", { class: "card", id: "final-statements" }, h("h2", { class: "sec" }, "Final statements for signing"), h("p", { class: "mute" }, "Every transaction of the year, the subscription, the amount paid out, and a signature to acknowledge receipt. Print or save as PDF, then share on WhatsApp if you wish."),
       sel("ye-year", "Financial year", closed.map((c) => [c.year, "Financial Year " + c.year + (c.open ? " (open: preview, not final)" : "")]), f.year, (v) => { f.year = Number(v); }),
@@ -881,7 +884,8 @@ add("Pay from savings", G.can(c, "loan.repay") && loan.status === "Active" && !l
       sel("ye-copies", "Copies", [["both", "Member copy and Administration copy"], ["member", "Member copy only"], ["admin", "Administration copy only"]], f.copies, (v) => { f.copies = v; }),
       sel("ye-per", "Layout", [["4", "4 statements to a page"], ["1", "1 statement to a page"]], f.per, (v) => { f.per = v; }),
       sel("ye-id", "SOB ID on the statement", [["yes", "Show the SOB ID"], ["no", "Hide the SOB ID"]], f.showId, (v) => { f.showId = v; }),
-      h("div", { class: "row" }, h("button", { class: "primary", id: "ye-print", onclick: () => printReport({ title: "Final statements FY" + f.year, printHTML: (m) => YE.render(st.db, f.year, { ids: f.who ? [f.who] : null, copies: f.copies === "both" ? ["member", "admin"] : [f.copies], perPage: Number(f.per), showId: f.showId !== "no", toolbar: !!m.toolbar }) }, "Financial Year " + f.year) }, "Print / Save as PDF")));
+      h("div", { class: "row" }, h("button", { class: "primary", id: "ye-dl", onclick: act(async () => { const b = ye(); window.SOB.pdf.save(b.bytes, b.name); }, "PDF saved to your device.") }, "Download PDF"), h("button", { id: "ye-wa", onclick: act(async () => { const b = ye(); await sharePdf(b.bytes, b.name, "Final statements, Financial Year " + f.year + " - Sons of Bethel Savings Group"); }) }, "Share on WhatsApp"),
+        h("button", { id: "ye-print", onclick: () => printReport({ title: "Final statements FY" + f.year, printHTML: (m) => YE.render(st.db, f.year, Object.assign({ ids: f.who ? [f.who] : null, copies: f.copies === "both" ? ["member", "admin"] : [f.copies], perPage: Number(f.per), showId: f.showId !== "no" }, { toolbar: !!m.toolbar })) }, "Financial Year " + f.year) }, "Print")));
   }
   /* ---------- financial years: independent periods; only a recorded Balance Brought Forward opens a member's new year ---------- */
   function fyearsView() {

@@ -57,7 +57,7 @@ const iso = (d) => d.toISOString().slice(0, 10);
     const btn = pg.locator('.modal [data-act="Record repayment"]'); ok((await btn.count()) === 1, T("Record repayment button exists on the loan"));
     const box = await btn.boundingBox(), mb = await pg.locator(".modal").boundingBox(); ok(box && box.y + box.height <= mb.y + mb.height + 1 && box.y < vp.height, T("Record repayment is visible without scrolling"));
     ok((await pg.locator('.modal [data-dlpdf]').count()) === 0 && (await pg.locator("#loan-export").count()) === 1, T("loan statement: ONE Export / Share button, no repeated PDF/Print/WhatsApp buttons"));
-    await pg.click("#loan-export"); ok((await pg.locator("#xm-dl, #xm-print, #xm-wa").count()) === 3, T("Export / Share menu lists Download PDF, Print and WhatsApp"));
+    await pg.click("#loan-export"); ok((await pg.locator("#xm-dl, #xm-print, #xm-wa, #xm-sharepdf").count()) === 4, T("Export / Share menu lists Download PDF, Print, WhatsApp text and Share PDF on WhatsApp"));
     const [dl] = await Promise.all([pg.waitForEvent("download", { timeout: 20000 }), pg.click('#xm-dl')]); const buf = fs.readFileSync(await dl.path()); ok(buf.slice(0, 5).toString() === "%PDF-" && buf.length > 3000, T("loan statement downloads as a real PDF (" + dl.suggestedFilename() + ")"));
     const back = iso(new Date(Date.now() - 20 * 864e5)), before = S.readAll(env.ss).transactions.filter((t) => t.loanId === loan0.id && t.type === "Loan Repayment").length;
     await btn.click(); await pg.fill('.modal input[name="amount"]', "10000"); await pg.fill('.modal input[name="date"]', back); await pg.click(".modal [data-submit]"); await pg.waitForSelector(".toast:not(.bad)", { timeout: 15000 });

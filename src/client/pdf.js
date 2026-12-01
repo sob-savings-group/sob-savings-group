@@ -245,6 +245,58 @@
     const out = new Uint8Array(len); let p = 0; parts.forEach((u) => { out.set(u, p); p += u.length; }); return out;
   }
 
+
+  /* ---------- the final statements, as a real PDF file: A4, four to a page (a long one gets whole pages), member copy then administration copy ---------- */
+  function statements(model, brand) {
+    brand = brand || {}; model = model || { slips: [] };
+    const logo = parseJpeg(brand.logo), shield = parseJpeg(brand.shield), pages = [], PUR = "#5b2a86", ADM = "#7a1f44", INK = "#111111", GREY = "#777777", RED = "#a02020", SOFT = "#f0e9f7", HAIR = "#e3e3e3", M = 22, GAP = 8, QUARTER_ROWS = 17;
+    const T = (pg, x, base, t, bold, size, color) => { t = t == null ? "" : String(t); if (t === "") return; pg.ops.push("BT /" + (bold ? "F2" : "F1") + " " + num(size) + " Tf " + hex(color || INK) + " rg " + num(x) + " " + num(PH - base) + " Td (" + esc(clean(t)) + ") Tj ET"); };
+    const TR = (pg, xr, base, t, bold, size, color) => { t = t == null ? "" : String(t); T(pg, xr - widthOf(clean(t), bold, size), base, t, bold, size, color); };
+    const fit = (t, bold, size, w) => { t = clean(String(t == null ? "" : t)); if (widthOf(t, bold, size) <= w) return t; while (t.length > 1 && widthOf(t + "..", bold, size) > w) t = t.slice(0, -1); return t + ".."; };
+    const words = (text, w, bold, size) => { const out = []; let cur = ""; String(text).split(/\s+/).forEach((wd) => { const t = cur ? cur + " " + wd : wd; if (cur && widthOf(clean(t), bold, size) > w) { out.push(cur); cur = wd; } else cur = t; }); if (cur) out.push(cur); return out; };
+    const rect = (pg, x, top, w, h, fill, stroke, dash) => { pg.ops.push((dash ? "[3 2] 0 d " : "") + (fill ? hex(fill) + " rg " : "") + (stroke ? hex(stroke) + " RG 0.5 w " : "") + num(x) + " " + num(PH - top - h) + " " + num(w) + " " + num(h) + " re " + (fill && stroke ? "B" : fill ? "f" : "S") + (dash ? " [] 0 d" : "")); };
+    const hline = (pg, x1, x2, y, color, wd) => pg.ops.push(hex(color) + " RG " + num(wd || 0.4) + " w " + num(x1) + " " + num(PH - y) + " m " + num(x2) + " " + num(PH - y) + " l S");
+    const geo = (big) => big ? { name: 12, head: 8.5, lh: 36, rh: 10.4, fs: 7.4, sum: 9.6, small: 6.8, ack: 7.6 } : { name: 8.4, head: 6.8, lh: 24, rh: 9, fs: 6.2, sum: 8.4, small: 5.9, ack: 6.4 };
+    const footH = (s, w, g) => { const nl = (s.notes || []).reduce((a, n) => a + words(n, w - 12, false, g.small).length, 0), al = words(s.ack, w - 18, false, g.ack).length; return s.summary.length * g.sum + 4 + nl * (g.small * 1.3) + (nl ? 4 : 0) + al * (g.ack * 1.3) + 10 + (g === geo(true) ? 0 : 0) + 30 + 10; };
+    const headerTo = (pg, x, top, w, s, g) => {
+      rect(pg, x, top, w, 0.1, null, null); const rw = widthOf(s.ribbon, true, 5.4) + 10; rect(pg, x + w - rw, top, rw, 8.6, s.copy === "admin" ? ADM : PUR); T(pg, x + w - rw + 5, top + 6.2, s.ribbon, true, 5.4, "#ffffff");
+      let mx = x + 6; if (shield) { const sw = (shield.w / shield.h) * g.lh; pg.ops.push("q " + num(sw) + " 0 0 " + num(g.lh) + " " + num(mx) + " " + num(PH - top - 5 - g.lh) + " cm /Im2 Do Q"); mx += sw + 3; }
+      if (logo) { const lw = (logo.w / logo.h) * g.lh; pg.ops.push("q " + num(lw) + " 0 0 " + num(g.lh) + " " + num(mx) + " " + num(PH - top - 5 - g.lh) + " cm /Im1 Do Q"); mx += lw + 6; }
+      const tw = x + w - rw - 4 - mx, gl = words("SONS OF BETHEL SAVINGS GROUP", tw, true, g.name);
+      gl.forEach((ln, i) => T(pg, mx, top + 5 + g.name + i * g.name * 1.15, ln, true, g.name, PUR)); T(pg, mx, top + 5 + g.name + gl.length * g.name * 1.15 + 1, s.heading, false, g.head, INK);
+      const ly = top + 5 + g.lh + 4; hline(pg, x + 6, x + w - 6, ly, PUR, 0.7);
+      let y = ly + 5 + g.name; T(pg, x + 6, y, s.name, true, g.name, INK); const nw = widthOf(clean(s.name), true, g.name); T(pg, x + 6 + nw + 8, y, s.idLine, false, g.fs + 0.6, INK); TR(pg, x + w - 6, y, s.period, false, g.small + 0.4, GREY);
+      return y + 4;
+    };
+    const cols = (w, big) => { const inner = w - 12, dw = big ? 56 : 42, sw = big ? 70 : 44, lw = big ? 62 : 38, bw = big ? 74 : 48; return { x0: 6, dw, sw, lw, bw, dt: inner - dw - sw - lw - bw, inner }; };
+    const tableHead = (pg, x, y, w, g, c) => { rect(pg, x + 6, y, c.inner, g.rh + 1, SOFT); const b = y + g.rh - 2; T(pg, x + 8, b, "Date", true, g.fs); T(pg, x + 8 + c.dw, b, "Details", true, g.fs); TR(pg, x + 6 + c.dw + c.dt + c.sw - 2, b, "Savings", true, g.fs); TR(pg, x + 6 + c.dw + c.dt + c.sw + c.lw - 2, b, "Loan", true, g.fs); TR(pg, x + 6 + c.inner - 2, b, "Balance", true, g.fs); return y + g.rh + 1; };
+    const drawRows = (pg, x, y, rows, g, c) => { rows.forEach((r) => { const b = y + g.rh - 2.4; T(pg, x + 8, b, r[0], false, g.fs); T(pg, x + 8 + c.dw, b, fit(r[1], false, g.fs, c.dt - 4), false, g.fs);
+      TR(pg, x + 6 + c.dw + c.dt + c.sw - 2, b, r[2], false, g.fs, String(r[2]).charAt(0) === "-" ? RED : INK); TR(pg, x + 6 + c.dw + c.dt + c.sw + c.lw - 2, b, r[3], false, g.fs, String(r[3]).charAt(0) === "-" ? RED : INK); TR(pg, x + 6 + c.inner - 2, b, r[4], false, g.fs); hline(pg, x + 6, x + 6 + c.inner, y + g.rh, HAIR, 0.3); y += g.rh; }); return y; };
+    const footer = (pg, x, bottom, w, s, g) => {
+      const fh = footH(s, w, g); let y = bottom - fh + 4;
+      s.summary.forEach((l) => { y += g.sum; T(pg, x + w * 0.42, y - 2.2, l[0], !!l[2], g.fs + 0.2); TR(pg, x + w - 8, y - 2.2, l[1], !!l[2], g.fs + 0.2); hline(pg, x + w * 0.42, x + w - 6, y, HAIR, 0.3); });
+      y += 4; (s.notes || []).forEach((n) => words(n, w - 12, false, g.small).forEach((ln) => { y += g.small * 1.3; T(pg, x + 6, y - 1, ln, false, g.small, ADM); })); y += 4;
+      const al = words(s.ack, w - 18, false, g.ack), ah = al.length * g.ack * 1.3 + 6; rect(pg, x + 6, y, w - 12, ah, null, PUR); al.forEach((ln, i) => T(pg, x + 9, y + 3 + g.ack + i * g.ack * 1.3 - 1, ln, false, g.ack)); y += ah + 18;
+      const cw3 = (w - 12 - 16) / 3; (s.sig || []).forEach((lb, i) => { const sx = x + 6 + i * (cw3 + 8); hline(pg, sx, sx + cw3, y, INK, 0.5); T(pg, sx + cw3 / 2 - widthOf(clean(lb), false, g.small) / 2, y + g.small + 1.5, lb, false, g.small, GREY); });
+      TR(pg, x + w - 6, bottom - 3, s.ref, false, g.small - 0.3, GREY);
+    };
+    const newPage = () => { const pg = { ops: [] }; pages.push(pg); return pg; };
+    const cw = (PW - 2 * M - GAP) / 2, ch = (PH - 2 * M - GAP) / 2, FW = PW - 2 * M, FH = PH - 2 * M;
+    const rowsOf = (s) => (s.opening ? [["", "Brought forward", "", "", s.opening]] : []).concat(s.rows.length ? s.rows : [["", "No entries in this year.", "", "", ""]]);
+    /* one statement on its own page(s): rows continue over as many pages as they need; the summary and signatures close the last one */
+    const big = (s) => { const g = geo(true), c = cols(FW, true), all = rowsOf(s), top0 = M, probe = newPage(); pages.pop(); let pos = 0;
+      for (;;) { const pg = newPage(); rect(pg, M, M, FW, FH, null, "#999999", true); let y = headerTo(pg, M, top0, FW, s, g); y = tableHead(pg, M, y, FW, g, c); const fh = footH(s, FW, g), room = Math.floor((M + FH - 6 - y) / g.rh), roomF = Math.floor((M + FH - fh - 6 - y) / g.rh), left = all.length - pos;
+        if (left <= roomF) { drawRows(pg, M, y, all.slice(pos), g, c); footer(pg, M, M + FH - 2, FW, s, g); return; }
+        const take = Math.min(room, left); drawRows(pg, M, y, all.slice(pos, pos + take), g, c); pos += take; if (pos >= all.length) { const p2 = newPage(); rect(p2, M, M, FW, FH, null, "#999999", true); let y2 = headerTo(p2, M, top0, FW, s, g); footer(p2, M, M + FH - 2, FW, s, g); return; } } };
+    const gs = geo(false), cs = cols(cw, false), fitsSmall = (s) => { const n = rowsOf(s).length, hd = 5 + gs.lh + 4 + 5 + gs.name + 4 + gs.rh + 1, room = Math.floor((ch - 6 - footH(s, cw, gs) - hd) / gs.rh); return n <= Math.min(QUARTER_ROWS, room); };
+    const per = model.perPage === 1 ? 1 : 4, copies = []; (model.slips || []).forEach((s) => { if (copies.indexOf(s.copy) < 0) copies.push(s.copy); });
+    copies.forEach((cp) => { const mine = model.slips.filter((s) => s.copy === cp), small = per === 4 ? mine.filter(fitsSmall) : [], large = mine.filter((s) => small.indexOf(s) < 0);
+      for (let i = 0; i < small.length; i += 4) { const pg = newPage(); small.slice(i, i + 4).forEach((s, k) => { const x = M + (k % 2) * (cw + GAP), top = M + Math.floor(k / 2) * (ch + GAP); rect(pg, x, top, cw, ch, null, "#999999", true); let y = headerTo(pg, x, top, cw, s, gs); y = tableHead(pg, x, y, cw, gs, cs); drawRows(pg, x, y, rowsOf(s), gs, cs); footer(pg, x, top + ch - 2, cw, s, gs); }); }
+      large.forEach(big); });
+    if (!pages.length) { const pg = newPage(); T(pg, M, 60, "No members have entries in this financial year.", false, 11); }
+    return assemble(pages, logo, model.title || "Final statements", shield);
+  }
+
   /* public: HTML text (the branded page) -> Uint8Array PDF */
   function fromHTML(html) { const doc = new DOMParser().parseFromString(String(html), "text/html"); return build(doc); }
   const fileName = (title, date) => String(title || "SOB").replace(/[–—]/g, "-").replace(/[^A-Za-z0-9()\- ]+/g, " ").replace(/\s+/g, " ").trim().replace(/ /g, "_").slice(0, 90) + (date && !/\d{4}/.test(String(title)) ? "_" + date : "") + ".pdf";
@@ -254,5 +306,5 @@
     a.href = url; a.download = name; a.rel = "noopener"; a.style.display = "none"; document.body.appendChild(a); a.click();
     setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 30000); return name;
   }
-  return { fromHTML, build, save, fileName, widthOf };
+  return { fromHTML, build, statements, save, fileName, widthOf };
 });

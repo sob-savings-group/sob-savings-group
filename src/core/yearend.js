@@ -41,21 +41,45 @@
   const all = (db, year, ids) => { const set = ids && ids.length ? new Set(ids) : null; return (db.members || []).filter((m) => m.status !== "Inactive" && (!set || set.has(m.id))).map((m) => slip(db, m.id, year)).filter((s) => s.rows.length || s.opening || s.closing); };
 
   /* ---------- the printed page ---------- */
+  /* the words of a statement, as plain data: the printed page and the downloaded PDF are both made from these, so they always say the same thing */
+  function summaryLines(s) {
+    const t = s.totals, out = [["Brought forward", num(s.opening)], ["Saved in the year", num(t.saved)]];
+    if (t.profit) out.push(["Profit share", num(t.profit)]); if (t.withdrawn) out.push(["Withdrawals", "-" + num(t.withdrawn)]); if (t.charges) out.push(["Bank charges", "-" + num(t.charges)]); if (t.subscription) out.push(["Subscription deducted", "-" + num(t.subscription)]);
+    if (s.projected) { if (s.projected.subscription) out.push(["Subscription to be deducted", "-" + num(s.projected.subscription)]); out.push(["To be paid at share-out", num(s.projected.payout), true]); if (s.projected.rounding) out.push(["Under UGX 1,000, to reserve", "-" + num(s.projected.rounding)]); out.push(["Stays in the account", num(s.projected.left)]); }
+    else { out.push(["Paid out at share-out", num(t.shareOut), true]); if (t.rounding) out.push(["Under UGX 1,000, to reserve", "-" + num(t.rounding)]); out.push(["Left in the account", num(s.closing)]); }
+    return out;
+  }
+  function noteLines(s) {
+    const out = [];
+    if (s.loans.length) out.push(["owes", "Loan still owed after the share-out: " + s.loans.map((l) => l.id + " UGX " + num(l.owed)).join("; ") + ". It stays payable."]);
+    if (s.guarantees.length) out.push(["guar", "Guarantor: your savings of UGX " + num(s.guarantees.reduce((a, g) => a + g.amount, 0)) + " stay in the account for " + s.guarantees.map((g) => g.loanId + (g.borrower ? " (" + g.borrower + ")" : "") + " UGX " + num(g.amount)).join("; ") + " until repayments release them."]);
+    if (!s.subscriptionPaid) out.push(["unpaid", "The annual subscription (UGX " + num(s.subscriptionAmount) + ") for " + s.year + " is not yet fully paid."]);
+    return out.map((x) => x[1]);
+  }
+  const ackText = (s) => "I acknowledge that I have received UGX " + num(s.projected ? s.projected.payout : s.paidOut) + " as my share-out" + (s.shareOutDate ? " of " + D.toDisplay(s.shareOutDate) : "") + " for Financial Year " + s.year + ", and that the entries above are correct.";
+  const sigLabels = (copy) => ["Member signature", "Date", copy === "admin" ? "Paid by (officer)" : "Officer signature"];
+  const refText = (s, showId) => (showId === false ? "Final statement " + s.year : s.ref) + (s.closed ? "" : " - year still open: not final");
+  const money = (v) => (v == null ? "" : (v < 0 ? "-" : "") + num(Math.abs(v)));
   function slipHTML(s, copy, big, showId) {
-    const rows = s.rows.map((r) => "<tr><td>" + esc(r.date) + "</td><td>" + esc(r.details) + '</td><td class="n' + (r.savings < 0 ? " neg" : "") + '">' + (r.savings == null ? "" : (r.savings < 0 ? "-" : "") + num(Math.abs(r.savings))) + '</td><td class="n">' + (r.loan == null ? "" : (r.loan < 0 ? "-" : "") + num(Math.abs(r.loan))) + '</td><td class="n">' + num(r.balance) + "</td></tr>").join("");
-    const t = s.totals, line = (k, v) => "<tr><td>" + k + '</td><td class="n">' + v + "</td></tr>";
-    const sum = line("Brought forward", num(s.opening)) + line("Saved in the year", num(t.saved)) + (t.profit ? line("Profit share", num(t.profit)) : "") + (t.withdrawn ? line("Withdrawals", "-" + num(t.withdrawn)) : "") + (t.charges ? line("Bank charges", "-" + num(t.charges)) : "") + (t.subscription ? line("Subscription deducted", "-" + num(t.subscription)) : "") + (s.projected ? (s.projected.subscription ? line("Subscription to be deducted", "-" + num(s.projected.subscription)) : "") + line("<b>To be paid at share-out</b>", "<b>" + num(s.projected.payout) + "</b>") + (s.projected.rounding ? line("Under UGX 1,000, to reserve", "-" + num(s.projected.rounding)) : "") + line("Stays in the account", num(s.projected.left)) : line("<b>Paid out at share-out</b>", "<b>" + num(t.shareOut) + "</b>") + (t.rounding ? line("Under UGX 1,000, to reserve", "-" + num(t.rounding)) : "") + line("Left in the account", num(s.closing)));
-    const owes = s.loans.length ? '<div class="note">Loan still owed after the share-out: ' + s.loans.map((l) => esc(l.id) + " UGX " + num(l.owed)).join("; ") + ". It stays payable.</div>" : "";
-    const unpaid = !s.subscriptionPaid ? '<div class="note">The annual subscription (UGX ' + num(s.subscriptionAmount) + ") for " + s.year + " is not yet fully paid.</div>" : "";
-    const guar = s.guarantees.length ? '<div class="note">Guarantor: your savings of UGX ' + num(s.guarantees.reduce((a, g) => a + g.amount, 0)) + " stay in the account for " + s.guarantees.map((g) => esc(g.loanId) + (g.borrower ? " (" + esc(g.borrower) + ")" : "") + " UGX " + num(g.amount)).join("; ") + " until repayments release them.</div>" : "";
+    const rows = s.rows.map((r) => "<tr><td>" + esc(r.date) + "</td><td>" + esc(r.details) + '</td><td class="n' + (r.savings < 0 ? " neg" : "") + '">' + money(r.savings) + '</td><td class="n">' + money(r.loan) + '</td><td class="n">' + num(r.balance) + "</td></tr>").join("");
+    const sum = summaryLines(s).map((l) => "<tr><td>" + (l[2] ? "<b>" + l[0] + "</b>" : l[0]) + '</td><td class="n">' + (l[2] ? "<b>" + l[1] + "</b>" : l[1]) + "</td></tr>").join("");
+    const notes = noteLines(s).map((x) => '<div class="note">' + esc(x) + "</div>").join(""), sl = sigLabels(copy);
     return '<section class="slip' + (big ? " big" : "") + (copy === "admin" ? " adm" : "") + '"><div class="rib">' + (copy === "admin" ? "ADMINISTRATION COPY" : "MEMBER COPY") + '</div>' +
       '<div class="hd"><i class="lg sh"></i><i class="lg eg"></i><b>SONS OF BETHEL SAVINGS GROUP</b><span>Final statement - Financial Year ' + s.year + "</span></div>" +
       '<div class="who"><b>' + esc(s.name) + "</b> &nbsp; " + (showId === false ? "" : esc(s.memberId)) + (s.phone ? " &nbsp; " + esc(s.phone) : "") + '<span class="per">' + esc(D.toDisplay(s.from)) + " to " + esc(D.toDisplay(s.to)) + "</span></div>" +
       '<table class="tx"><thead><tr><th>Date</th><th>Details</th><th class="n">Savings</th><th class="n">Loan</th><th class="n">Balance</th></tr></thead><tbody>' + (s.opening ? '<tr><td></td><td>Brought forward</td><td></td><td></td><td class="n">' + num(s.opening) + "</td></tr>" : "") + (rows || '<tr><td colspan="5">No entries in this year.</td></tr>') + "</tbody></table>" +
-      '<table class="sm">' + sum + "</table>" + owes + guar + unpaid +
-      '<div class="ack">I acknowledge that I have received <b>UGX ' + num(s.projected ? s.projected.payout : s.paidOut) + "</b> as my share-out" + (s.shareOutDate ? " of " + esc(D.toDisplay(s.shareOutDate)) : "") + " for Financial Year " + s.year + ", and that the entries above are correct.</div>" +
-      '<div class="sig"><div><i></i>Member signature</div><div><i></i>Date</div><div><i></i>' + (copy === "admin" ? "Paid by (officer)" : "Officer signature") + "</div></div>" +
-      '<div class="ref">' + (showId === false ? "Final statement " + s.year : esc(s.ref)) + (s.closed ? "" : " - year still open: not final") + "</div></section>";
+      '<table class="sm">' + sum + "</table>" + notes +
+      '<div class="ack">' + esc(ackText(s)).replace(/UGX [\d,]+/, (m) => "<b>" + m + "</b>") + "</div>" +
+      '<div class="sig"><div><i></i>' + sl[0] + "</div><div><i></i>" + sl[1] + "</div><div><i></i>" + sl[2] + "</div></div>" +
+      '<div class="ref">' + esc(refText(s, showId)) + "</div></section>";
+  }
+  /* the same statements as plain data for the PDF file (no HTML): { title, perPage, slips: [ { copy, ribbon, ... } ] } in printing order */
+  function pdfModel(db, year, o) {
+    o = o || {}; const list = all(db, year, o.ids), copies = (o.copies && o.copies.length ? o.copies : ["member", "admin"]), per = Number(o.perPage) === 1 ? 1 : 4, slips = [];
+    const one = (s, cp) => ({ copy: cp, ribbon: cp === "admin" ? "ADMINISTRATION COPY" : "MEMBER COPY", heading: "Final statement - Financial Year " + s.year, name: s.name, idLine: [o.showId === false ? "" : s.memberId, s.phone].filter(Boolean).join("   "), period: D.toDisplay(s.from) + " to " + D.toDisplay(s.to),
+      opening: s.opening ? num(s.opening) : "", rows: s.rows.map((r) => [r.date, r.details, money(r.savings), money(r.loan), num(r.balance)]), summary: summaryLines(s), notes: noteLines(s), ack: ackText(s), sig: sigLabels(cp), ref: refText(s, o.showId) });
+    copies.forEach((cp) => list.forEach((s) => slips.push(one(s, cp))));
+    return { title: "Final statements FY" + year, year: Number(year), perPage: per, count: list.length, slips };
   }
   const CSS = "@page{size:A4;margin:7mm}*{box-sizing:border-box}body{font:7.4pt/1.28 Arial,Helvetica,sans-serif;color:#111;margin:0}.pg{width:196mm;height:283mm;page-break-after:always;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:0}.pg.one{display:block}.pg:last-child{page-break-after:auto}" +
     ".slip>*{flex-shrink:0}.slip{border:.4mm dashed #999;padding:3mm 3.2mm;position:relative;overflow:hidden;display:flex;flex-direction:column;gap:1.1mm}.slip.big{height:283mm;font-size:9.5pt;border:0;padding:6mm}" +
@@ -79,5 +103,5 @@
     const bar = o.toolbar ? '<div class="bar"><b>Final statements - Financial Year ' + year + ": " + list.length + " members, " + pages.length + ' pages</b><button onclick="window.print()">Print / Save as PDF</button></div>' : "";
     return "<!doctype html><html><head><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\"><title>Final statements FY" + year + "</title><style>" + CSS + "</style></head><body>" + bar + (pages.join("") || "<p>No members have entries in this financial year.</p>") + "</body></html>";
   }
-  return { slip, all, render, QUARTER_ROWS };
+  return { slip, all, render, pdfModel, QUARTER_ROWS };
 });
