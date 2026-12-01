@@ -881,3 +881,5 @@ body:has(.login){background:linear-gradient(160deg,#1239a8 0,#2b64f5 100%);backg
 .so-issue.critical{color:#8a1c1c}
 
 .so-pay{color:#5b2a86;font-size:1.05em}
+
+.upd-bar{position:fixed;left:8px;right:8px;top:8px;z-index:9999;display:flex;gap:10px;align-items:center;justify-content:space-between;background:#5b2a86;color:#fff;padding:10px 12px;border-radius:12px;box-shadow:0 4px 18px rgba(0,0,0,.3)}.upd-bar button{background:#fff;color:#5b2a86;border:0;font-weight:700;padding:8px 14px;border-radius:9px}
