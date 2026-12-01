@@ -870,3 +870,20 @@ body:has(.login){background:linear-gradient(160deg,#1239a8 0,#2b64f5 100%);backg
 .lg-head{background:none}.lg-head .tag{color:#dbe5ff}.login .help{color:#dbe5ff}
 .card.login .lg-body button:not(.primary),.card.login .linkbtn{background:#fff;border-color:#c3d0f2;color:#1b4fd8}
 #pin-toggle,#welcome-box .linkbtn,.login .linkbtn{background:#fff!important;border-color:#c3d0f2!important;color:#1b4fd8!important}
+
+/* share-out wizard */
+.so-steps{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 12px}
+.so-step{font-size:12px;padding:5px 9px;border-radius:999px;border:1px solid var(--line,#d9d2e3);color:var(--mute,#6b6478);background:transparent}
+.so-step.on{background:#5b2a86;color:#fff;border-color:#5b2a86;font-weight:700}
+.so-step.done{border-color:#2e7d4f;color:#2e7d4f}
+.so-issue{padding:8px 0;border-top:1px solid var(--line,#e6e0ee);line-height:1.4}
+.so-issue:first-of-type{border-top:0}
+.so-issue.critical{color:#8a1c1c}
+
+.so-pay{color:#5b2a86;font-size:1.05em}
+
+.upd-bar{position:fixed;left:8px;right:8px;top:8px;z-index:9999;display:flex;gap:10px;align-items:center;justify-content:space-between;background:#5b2a86;color:#fff;padding:10px 12px;border-radius:12px;box-shadow:0 4px 18px rgba(0,0,0,.3)}.upd-bar button{background:#fff;color:#5b2a86;border:0;font-weight:700;padding:8px 14px;border-radius:9px}
+
+/* toasts: long messages wrap inside the screen on a phone */
+.toast{box-sizing:border-box;width:calc(100% - 24px);max-width:420px}.toast>*{min-width:0;white-space:normal;overflow-wrap:anywhere}
+@keyframes toastin{from{transform:translateX(-50%) translateY(-10px);opacity:.6}}.toast{animation:toastin .2s ease-out}
