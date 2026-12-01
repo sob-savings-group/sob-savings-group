@@ -4952,21 +4952,45 @@
   const all = (db, year, ids) => { const set = ids && ids.length ? new Set(ids) : null; return (db.members || []).filter((m) => m.status !== "Inactive" && (!set || set.has(m.id))).map((m) => slip(db, m.id, year)).filter((s) => s.rows.length || s.opening || s.closing); };
 
   /* ---------- the printed page ---------- */
+  /* the words of a statement, as plain data: the printed page and the downloaded PDF are both made from these, so they always say the same thing */
+  function summaryLines(s) {
+    const t = s.totals, out = [["Brought forward", num(s.opening)], ["Saved in the year", num(t.saved)]];
+    if (t.profit) out.push(["Profit share", num(t.profit)]); if (t.withdrawn) out.push(["Withdrawals", "-" + num(t.withdrawn)]); if (t.charges) out.push(["Bank charges", "-" + num(t.charges)]); if (t.subscription) out.push(["Subscription deducted", "-" + num(t.subscription)]);
+    if (s.projected) { if (s.projected.subscription) out.push(["Subscription to be deducted", "-" + num(s.projected.subscription)]); out.push(["To be paid at share-out", num(s.projected.payout), true]); if (s.projected.rounding) out.push(["Under UGX 1,000, to reserve", "-" + num(s.projected.rounding)]); out.push(["Stays in the account", num(s.projected.left)]); }
+    else { out.push(["Paid out at share-out", num(t.shareOut), true]); if (t.rounding) out.push(["Under UGX 1,000, to reserve", "-" + num(t.rounding)]); out.push(["Left in the account", num(s.closing)]); }
+    return out;
+  }
+  function noteLines(s) {
+    const out = [];
+    if (s.loans.length) out.push(["owes", "Loan still owed after the share-out: " + s.loans.map((l) => l.id + " UGX " + num(l.owed)).join("; ") + ". It stays payable."]);
+    if (s.guarantees.length) out.push(["guar", "Guarantor: your savings of UGX " + num(s.guarantees.reduce((a, g) => a + g.amount, 0)) + " stay in the account for " + s.guarantees.map((g) => g.loanId + (g.borrower ? " (" + g.borrower + ")" : "") + " UGX " + num(g.amount)).join("; ") + " until repayments release them."]);
+    if (!s.subscriptionPaid) out.push(["unpaid", "The annual subscription (UGX " + num(s.subscriptionAmount) + ") for " + s.year + " is not yet fully paid."]);
+    return out.map((x) => x[1]);
+  }
+  const ackText = (s) => "I acknowledge that I have received UGX " + num(s.projected ? s.projected.payout : s.paidOut) + " as my share-out" + (s.shareOutDate ? " of " + D.toDisplay(s.shareOutDate) : "") + " for Financial Year " + s.year + ", and that the entries above are correct.";
+  const sigLabels = (copy) => ["Member signature", "Date", copy === "admin" ? "Paid by (officer)" : "Officer signature"];
+  const refText = (s, showId) => (showId === false ? "Final statement " + s.year : s.ref) + (s.closed ? "" : " - year still open: not final");
+  const money = (v) => (v == null ? "" : (v < 0 ? "-" : "") + num(Math.abs(v)));
   function slipHTML(s, copy, big, showId) {
-    const rows = s.rows.map((r) => "<tr><td>" + esc(r.date) + "</td><td>" + esc(r.details) + '</td><td class="n' + (r.savings < 0 ? " neg" : "") + '">' + (r.savings == null ? "" : (r.savings < 0 ? "-" : "") + num(Math.abs(r.savings))) + '</td><td class="n">' + (r.loan == null ? "" : (r.loan < 0 ? "-" : "") + num(Math.abs(r.loan))) + '</td><td class="n">' + num(r.balance) + "</td></tr>").join("");
-    const t = s.totals, line = (k, v) => "<tr><td>" + k + '</td><td class="n">' + v + "</td></tr>";
-    const sum = line("Brought forward", num(s.opening)) + line("Saved in the year", num(t.saved)) + (t.profit ? line("Profit share", num(t.profit)) : "") + (t.withdrawn ? line("Withdrawals", "-" + num(t.withdrawn)) : "") + (t.charges ? line("Bank charges", "-" + num(t.charges)) : "") + (t.subscription ? line("Subscription deducted", "-" + num(t.subscription)) : "") + (s.projected ? (s.projected.subscription ? line("Subscription to be deducted", "-" + num(s.projected.subscription)) : "") + line("<b>To be paid at share-out</b>", "<b>" + num(s.projected.payout) + "</b>") + (s.projected.rounding ? line("Under UGX 1,000, to reserve", "-" + num(s.projected.rounding)) : "") + line("Stays in the account", num(s.projected.left)) : line("<b>Paid out at share-out</b>", "<b>" + num(t.shareOut) + "</b>") + (t.rounding ? line("Under UGX 1,000, to reserve", "-" + num(t.rounding)) : "") + line("Left in the account", num(s.closing)));
-    const owes = s.loans.length ? '<div class="note">Loan still owed after the share-out: ' + s.loans.map((l) => esc(l.id) + " UGX " + num(l.owed)).join("; ") + ". It stays payable.</div>" : "";
-    const unpaid = !s.subscriptionPaid ? '<div class="note">The annual subscription (UGX ' + num(s.subscriptionAmount) + ") for " + s.year + " is not yet fully paid.</div>" : "";
-    const guar = s.guarantees.length ? '<div class="note">Guarantor: your savings of UGX ' + num(s.guarantees.reduce((a, g) => a + g.amount, 0)) + " stay in the account for " + s.guarantees.map((g) => esc(g.loanId) + (g.borrower ? " (" + esc(g.borrower) + ")" : "") + " UGX " + num(g.amount)).join("; ") + " until repayments release them.</div>" : "";
+    const rows = s.rows.map((r) => "<tr><td>" + esc(r.date) + "</td><td>" + esc(r.details) + '</td><td class="n' + (r.savings < 0 ? " neg" : "") + '">' + money(r.savings) + '</td><td class="n">' + money(r.loan) + '</td><td class="n">' + num(r.balance) + "</td></tr>").join("");
+    const sum = summaryLines(s).map((l) => "<tr><td>" + (l[2] ? "<b>" + l[0] + "</b>" : l[0]) + '</td><td class="n">' + (l[2] ? "<b>" + l[1] + "</b>" : l[1]) + "</td></tr>").join("");
+    const notes = noteLines(s).map((x) => '<div class="note">' + esc(x) + "</div>").join(""), sl = sigLabels(copy);
     return '<section class="slip' + (big ? " big" : "") + (copy === "admin" ? " adm" : "") + '"><div class="rib">' + (copy === "admin" ? "ADMINISTRATION COPY" : "MEMBER COPY") + '</div>' +
       '<div class="hd"><i class="lg sh"></i><i class="lg eg"></i><b>SONS OF BETHEL SAVINGS GROUP</b><span>Final statement - Financial Year ' + s.year + "</span></div>" +
       '<div class="who"><b>' + esc(s.name) + "</b> &nbsp; " + (showId === false ? "" : esc(s.memberId)) + (s.phone ? " &nbsp; " + esc(s.phone) : "") + '<span class="per">' + esc(D.toDisplay(s.from)) + " to " + esc(D.toDisplay(s.to)) + "</span></div>" +
       '<table class="tx"><thead><tr><th>Date</th><th>Details</th><th class="n">Savings</th><th class="n">Loan</th><th class="n">Balance</th></tr></thead><tbody>' + (s.opening ? '<tr><td></td><td>Brought forward</td><td></td><td></td><td class="n">' + num(s.opening) + "</td></tr>" : "") + (rows || '<tr><td colspan="5">No entries in this year.</td></tr>') + "</tbody></table>" +
-      '<table class="sm">' + sum + "</table>" + owes + guar + unpaid +
-      '<div class="ack">I acknowledge that I have received <b>UGX ' + num(s.projected ? s.projected.payout : s.paidOut) + "</b> as my share-out" + (s.shareOutDate ? " of " + esc(D.toDisplay(s.shareOutDate)) : "") + " for Financial Year " + s.year + ", and that the entries above are correct.</div>" +
-      '<div class="sig"><div><i></i>Member signature</div><div><i></i>Date</div><div><i></i>' + (copy === "admin" ? "Paid by (officer)" : "Officer signature") + "</div></div>" +
-      '<div class="ref">' + (showId === false ? "Final statement " + s.year : esc(s.ref)) + (s.closed ? "" : " - year still open: not final") + "</div></section>";
+      '<table class="sm">' + sum + "</table>" + notes +
+      '<div class="ack">' + esc(ackText(s)).replace(/UGX [\d,]+/, (m) => "<b>" + m + "</b>") + "</div>" +
+      '<div class="sig"><div><i></i>' + sl[0] + "</div><div><i></i>" + sl[1] + "</div><div><i></i>" + sl[2] + "</div></div>" +
+      '<div class="ref">' + esc(refText(s, showId)) + "</div></section>";
+  }
+  /* the same statements as plain data for the PDF file (no HTML): { title, perPage, slips: [ { copy, ribbon, ... } ] } in printing order */
+  function pdfModel(db, year, o) {
+    o = o || {}; const list = all(db, year, o.ids), copies = (o.copies && o.copies.length ? o.copies : ["member", "admin"]), per = Number(o.perPage) === 1 ? 1 : 4, slips = [];
+    const one = (s, cp) => ({ copy: cp, ribbon: cp === "admin" ? "ADMINISTRATION COPY" : "MEMBER COPY", heading: "Final statement - Financial Year " + s.year, name: s.name, idLine: [o.showId === false ? "" : s.memberId, s.phone].filter(Boolean).join("   "), period: D.toDisplay(s.from) + " to " + D.toDisplay(s.to),
+      opening: s.opening ? num(s.opening) : "", rows: s.rows.map((r) => [r.date, r.details, money(r.savings), money(r.loan), num(r.balance)]), summary: summaryLines(s), notes: noteLines(s), ack: ackText(s), sig: sigLabels(cp), ref: refText(s, o.showId) });
+    copies.forEach((cp) => list.forEach((s) => slips.push(one(s, cp))));
+    return { title: "Final statements FY" + year, year: Number(year), perPage: per, count: list.length, slips };
   }
   const CSS = "@page{size:A4;margin:7mm}*{box-sizing:border-box}body{font:7.4pt/1.28 Arial,Helvetica,sans-serif;color:#111;margin:0}.pg{width:196mm;height:283mm;page-break-after:always;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:0}.pg.one{display:block}.pg:last-child{page-break-after:auto}" +
     ".slip>*{flex-shrink:0}.slip{border:.4mm dashed #999;padding:3mm 3.2mm;position:relative;overflow:hidden;display:flex;flex-direction:column;gap:1.1mm}.slip.big{height:283mm;font-size:9.5pt;border:0;padding:6mm}" +
@@ -4990,7 +5014,7 @@
     const bar = o.toolbar ? '<div class="bar"><b>Final statements - Financial Year ' + year + ": " + list.length + " members, " + pages.length + ' pages</b><button onclick="window.print()">Print / Save as PDF</button></div>' : "";
     return "<!doctype html><html><head><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\"><title>Final statements FY" + year + "</title><style>" + CSS + "</style></head><body>" + bar + (pages.join("") || "<p>No members have entries in this financial year.</p>") + "</body></html>";
   }
-  return { slip, all, render, QUARTER_ROWS };
+  return { slip, all, render, pdfModel, QUARTER_ROWS };
 });
 
 
@@ -5683,6 +5707,58 @@
     const out = new Uint8Array(len); let p = 0; parts.forEach((u) => { out.set(u, p); p += u.length; }); return out;
   }
 
+
+  /* ---------- the final statements, as a real PDF file: A4, four to a page (a long one gets whole pages), member copy then administration copy ---------- */
+  function statements(model, brand) {
+    brand = brand || {}; model = model || { slips: [] };
+    const logo = parseJpeg(brand.logo), shield = parseJpeg(brand.shield), pages = [], PUR = "#5b2a86", ADM = "#7a1f44", INK = "#111111", GREY = "#777777", RED = "#a02020", SOFT = "#f0e9f7", HAIR = "#e3e3e3", M = 22, GAP = 8, QUARTER_ROWS = 17;
+    const T = (pg, x, base, t, bold, size, color) => { t = t == null ? "" : String(t); if (t === "") return; pg.ops.push("BT /" + (bold ? "F2" : "F1") + " " + num(size) + " Tf " + hex(color || INK) + " rg " + num(x) + " " + num(PH - base) + " Td (" + esc(clean(t)) + ") Tj ET"); };
+    const TR = (pg, xr, base, t, bold, size, color) => { t = t == null ? "" : String(t); T(pg, xr - widthOf(clean(t), bold, size), base, t, bold, size, color); };
+    const fit = (t, bold, size, w) => { t = clean(String(t == null ? "" : t)); if (widthOf(t, bold, size) <= w) return t; while (t.length > 1 && widthOf(t + "..", bold, size) > w) t = t.slice(0, -1); return t + ".."; };
+    const words = (text, w, bold, size) => { const out = []; let cur = ""; String(text).split(/\s+/).forEach((wd) => { const t = cur ? cur + " " + wd : wd; if (cur && widthOf(clean(t), bold, size) > w) { out.push(cur); cur = wd; } else cur = t; }); if (cur) out.push(cur); return out; };
+    const rect = (pg, x, top, w, h, fill, stroke, dash) => { pg.ops.push((dash ? "[3 2] 0 d " : "") + (fill ? hex(fill) + " rg " : "") + (stroke ? hex(stroke) + " RG 0.5 w " : "") + num(x) + " " + num(PH - top - h) + " " + num(w) + " " + num(h) + " re " + (fill && stroke ? "B" : fill ? "f" : "S") + (dash ? " [] 0 d" : "")); };
+    const hline = (pg, x1, x2, y, color, wd) => pg.ops.push(hex(color) + " RG " + num(wd || 0.4) + " w " + num(x1) + " " + num(PH - y) + " m " + num(x2) + " " + num(PH - y) + " l S");
+    const geo = (big) => big ? { name: 12, head: 8.5, lh: 36, rh: 10.4, fs: 7.4, sum: 9.6, small: 6.8, ack: 7.6 } : { name: 8.4, head: 6.8, lh: 24, rh: 9, fs: 6.2, sum: 8.4, small: 5.9, ack: 6.4 };
+    const footH = (s, w, g) => { const nl = (s.notes || []).reduce((a, n) => a + words(n, w - 12, false, g.small).length, 0), al = words(s.ack, w - 18, false, g.ack).length; return s.summary.length * g.sum + 4 + nl * (g.small * 1.3) + (nl ? 4 : 0) + al * (g.ack * 1.3) + 10 + (g === geo(true) ? 0 : 0) + 30 + 10; };
+    const headerTo = (pg, x, top, w, s, g) => {
+      rect(pg, x, top, w, 0.1, null, null); const rw = widthOf(s.ribbon, true, 5.4) + 10; rect(pg, x + w - rw, top, rw, 8.6, s.copy === "admin" ? ADM : PUR); T(pg, x + w - rw + 5, top + 6.2, s.ribbon, true, 5.4, "#ffffff");
+      let mx = x + 6; if (shield) { const sw = (shield.w / shield.h) * g.lh; pg.ops.push("q " + num(sw) + " 0 0 " + num(g.lh) + " " + num(mx) + " " + num(PH - top - 5 - g.lh) + " cm /Im2 Do Q"); mx += sw + 3; }
+      if (logo) { const lw = (logo.w / logo.h) * g.lh; pg.ops.push("q " + num(lw) + " 0 0 " + num(g.lh) + " " + num(mx) + " " + num(PH - top - 5 - g.lh) + " cm /Im1 Do Q"); mx += lw + 6; }
+      const tw = x + w - rw - 4 - mx, gl = words("SONS OF BETHEL SAVINGS GROUP", tw, true, g.name);
+      gl.forEach((ln, i) => T(pg, mx, top + 5 + g.name + i * g.name * 1.15, ln, true, g.name, PUR)); T(pg, mx, top + 5 + g.name + gl.length * g.name * 1.15 + 1, s.heading, false, g.head, INK);
+      const ly = top + 5 + g.lh + 4; hline(pg, x + 6, x + w - 6, ly, PUR, 0.7);
+      let y = ly + 5 + g.name; T(pg, x + 6, y, s.name, true, g.name, INK); const nw = widthOf(clean(s.name), true, g.name); T(pg, x + 6 + nw + 8, y, s.idLine, false, g.fs + 0.6, INK); TR(pg, x + w - 6, y, s.period, false, g.small + 0.4, GREY);
+      return y + 4;
+    };
+    const cols = (w, big) => { const inner = w - 12, dw = big ? 56 : 42, sw = big ? 70 : 44, lw = big ? 62 : 38, bw = big ? 74 : 48; return { x0: 6, dw, sw, lw, bw, dt: inner - dw - sw - lw - bw, inner }; };
+    const tableHead = (pg, x, y, w, g, c) => { rect(pg, x + 6, y, c.inner, g.rh + 1, SOFT); const b = y + g.rh - 2; T(pg, x + 8, b, "Date", true, g.fs); T(pg, x + 8 + c.dw, b, "Details", true, g.fs); TR(pg, x + 6 + c.dw + c.dt + c.sw - 2, b, "Savings", true, g.fs); TR(pg, x + 6 + c.dw + c.dt + c.sw + c.lw - 2, b, "Loan", true, g.fs); TR(pg, x + 6 + c.inner - 2, b, "Balance", true, g.fs); return y + g.rh + 1; };
+    const drawRows = (pg, x, y, rows, g, c) => { rows.forEach((r) => { const b = y + g.rh - 2.4; T(pg, x + 8, b, r[0], false, g.fs); T(pg, x + 8 + c.dw, b, fit(r[1], false, g.fs, c.dt - 4), false, g.fs);
+      TR(pg, x + 6 + c.dw + c.dt + c.sw - 2, b, r[2], false, g.fs, String(r[2]).charAt(0) === "-" ? RED : INK); TR(pg, x + 6 + c.dw + c.dt + c.sw + c.lw - 2, b, r[3], false, g.fs, String(r[3]).charAt(0) === "-" ? RED : INK); TR(pg, x + 6 + c.inner - 2, b, r[4], false, g.fs); hline(pg, x + 6, x + 6 + c.inner, y + g.rh, HAIR, 0.3); y += g.rh; }); return y; };
+    const footer = (pg, x, bottom, w, s, g) => {
+      const fh = footH(s, w, g); let y = bottom - fh + 4;
+      s.summary.forEach((l) => { y += g.sum; T(pg, x + w * 0.42, y - 2.2, l[0], !!l[2], g.fs + 0.2); TR(pg, x + w - 8, y - 2.2, l[1], !!l[2], g.fs + 0.2); hline(pg, x + w * 0.42, x + w - 6, y, HAIR, 0.3); });
+      y += 4; (s.notes || []).forEach((n) => words(n, w - 12, false, g.small).forEach((ln) => { y += g.small * 1.3; T(pg, x + 6, y - 1, ln, false, g.small, ADM); })); y += 4;
+      const al = words(s.ack, w - 18, false, g.ack), ah = al.length * g.ack * 1.3 + 6; rect(pg, x + 6, y, w - 12, ah, null, PUR); al.forEach((ln, i) => T(pg, x + 9, y + 3 + g.ack + i * g.ack * 1.3 - 1, ln, false, g.ack)); y += ah + 18;
+      const cw3 = (w - 12 - 16) / 3; (s.sig || []).forEach((lb, i) => { const sx = x + 6 + i * (cw3 + 8); hline(pg, sx, sx + cw3, y, INK, 0.5); T(pg, sx + cw3 / 2 - widthOf(clean(lb), false, g.small) / 2, y + g.small + 1.5, lb, false, g.small, GREY); });
+      TR(pg, x + w - 6, bottom - 3, s.ref, false, g.small - 0.3, GREY);
+    };
+    const newPage = () => { const pg = { ops: [] }; pages.push(pg); return pg; };
+    const cw = (PW - 2 * M - GAP) / 2, ch = (PH - 2 * M - GAP) / 2, FW = PW - 2 * M, FH = PH - 2 * M;
+    const rowsOf = (s) => (s.opening ? [["", "Brought forward", "", "", s.opening]] : []).concat(s.rows.length ? s.rows : [["", "No entries in this year.", "", "", ""]]);
+    /* one statement on its own page(s): rows continue over as many pages as they need; the summary and signatures close the last one */
+    const big = (s) => { const g = geo(true), c = cols(FW, true), all = rowsOf(s), top0 = M, probe = newPage(); pages.pop(); let pos = 0;
+      for (;;) { const pg = newPage(); rect(pg, M, M, FW, FH, null, "#999999", true); let y = headerTo(pg, M, top0, FW, s, g); y = tableHead(pg, M, y, FW, g, c); const fh = footH(s, FW, g), room = Math.floor((M + FH - 6 - y) / g.rh), roomF = Math.floor((M + FH - fh - 6 - y) / g.rh), left = all.length - pos;
+        if (left <= roomF) { drawRows(pg, M, y, all.slice(pos), g, c); footer(pg, M, M + FH - 2, FW, s, g); return; }
+        const take = Math.min(room, left); drawRows(pg, M, y, all.slice(pos, pos + take), g, c); pos += take; if (pos >= all.length) { const p2 = newPage(); rect(p2, M, M, FW, FH, null, "#999999", true); let y2 = headerTo(p2, M, top0, FW, s, g); footer(p2, M, M + FH - 2, FW, s, g); return; } } };
+    const gs = geo(false), cs = cols(cw, false), fitsSmall = (s) => { const n = rowsOf(s).length, hd = 5 + gs.lh + 4 + 5 + gs.name + 4 + gs.rh + 1, room = Math.floor((ch - 6 - footH(s, cw, gs) - hd) / gs.rh); return n <= Math.min(QUARTER_ROWS, room); };
+    const per = model.perPage === 1 ? 1 : 4, copies = []; (model.slips || []).forEach((s) => { if (copies.indexOf(s.copy) < 0) copies.push(s.copy); });
+    copies.forEach((cp) => { const mine = model.slips.filter((s) => s.copy === cp), small = per === 4 ? mine.filter(fitsSmall) : [], large = mine.filter((s) => small.indexOf(s) < 0);
+      for (let i = 0; i < small.length; i += 4) { const pg = newPage(); small.slice(i, i + 4).forEach((s, k) => { const x = M + (k % 2) * (cw + GAP), top = M + Math.floor(k / 2) * (ch + GAP); rect(pg, x, top, cw, ch, null, "#999999", true); let y = headerTo(pg, x, top, cw, s, gs); y = tableHead(pg, x, y, cw, gs, cs); drawRows(pg, x, y, rowsOf(s), gs, cs); footer(pg, x, top + ch - 2, cw, s, gs); }); }
+      large.forEach(big); });
+    if (!pages.length) { const pg = newPage(); T(pg, M, 60, "No members have entries in this financial year.", false, 11); }
+    return assemble(pages, logo, model.title || "Final statements", shield);
+  }
+
   /* public: HTML text (the branded page) -> Uint8Array PDF */
   function fromHTML(html) { const doc = new DOMParser().parseFromString(String(html), "text/html"); return build(doc); }
   const fileName = (title, date) => String(title || "SOB").replace(/[–—]/g, "-").replace(/[^A-Za-z0-9()\- ]+/g, " ").replace(/\s+/g, " ").trim().replace(/ /g, "_").slice(0, 90) + (date && !/\d{4}/.test(String(title)) ? "_" + date : "") + ".pdf";
@@ -5692,7 +5768,7 @@
     a.href = url; a.download = name; a.rel = "noopener"; a.style.display = "none"; document.body.appendChild(a); a.click();
     setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 30000); return name;
   }
-  return { fromHTML, build, save, fileName, widthOf };
+  return { fromHTML, build, statements, save, fileName, widthOf };
 });
 
 
@@ -6744,18 +6820,19 @@ window.SOBMember = function (E) {
     }));
   }
   /* Download PDF: builds the same branded document as a real PDF file and saves it straight to the device (no print dialog). */
+  const reportPdf = (rep, period) => { const meta = { generated: D.toDisplay(today()), period: period || rep.period || "As at " + D.toDisplay(today()) }, html = shownHTML(rep.printHTML ? rep.printHTML(meta) : R.toPrintHTML(rep, meta)); return { bytes: window.SOB.pdf.fromHTML(html), name: window.SOB.pdf.fileName(rep.title || "SOB_report", today()) }; };
   function downloadReport(rep, period) {
     return Busy.run("Building your PDF…", () => new Promise((res) => setTimeout(() => {
-      try {
-        const meta = { generated: D.toDisplay(today()), period: period || rep.period || "As at " + D.toDisplay(today()) };
-        const html = shownHTML(rep.printHTML ? rep.printHTML(meta) : R.toPrintHTML(rep, meta));
-        const bytes = window.SOB.pdf.fromHTML(html);
-        window.SOB.pdf.save(bytes, window.SOB.pdf.fileName(rep.title || "SOB_report", today()));
-        toast("PDF saved to your device.");
-      } catch (e) { toast("Could not build the PDF: " + (e && e.message || e), true); }
+      try { const f = reportPdf(rep, period); window.SOB.pdf.save(f.bytes, f.name); toast("PDF saved to your device."); } catch (e) { toast("Could not build the PDF: " + (e && e.message || e), true); }
       res();
     }, 30)));
   }
+  /* Share the PDF itself on WhatsApp (or any app): the phone's share sheet takes the file; where that is not available the PDF is saved and WhatsApp opens with a short message to attach it to. */
+  async function sharePdf(bytes, name, text) {
+    try { const f = new File([bytes], name, { type: "application/pdf" }); if (navigator.canShare && navigator.canShare({ files: [f] })) { await navigator.share({ files: [f], title: name.replace(/\.pdf$/i, "").replace(/_/g, " "), text }); return; } } catch (e) { if (e && e.name === "AbortError") return; }
+    window.SOB.pdf.save(bytes, name); toast("PDF saved. Attach it in WhatsApp."); waSend(text + " (PDF attached separately)");
+  }
+  const shareReport = (rep, period) => Busy.run("Preparing the PDF…", () => new Promise((res) => setTimeout(async () => { try { const f = reportPdf(rep, period); await sharePdf(f.bytes, f.name, (rep.title || "SOB report") + " - Sons of Bethel Savings Group"); } catch (e) { toast("Could not share: " + (e && e.message || e), true); } res(); }, 30)));
   /* ONE "Export / Share" button for authorised officers (Super Admin, Chairperson, Treasurer): PDF, print, WhatsApp and CSV live inside it. Members and view-only roles never see it; the permission is report.export. */
   const canExport = () => !!st.user && isStaff() && G.can(ctx(), "report.export");
   function exportMenu(o) {
@@ -6766,6 +6843,7 @@ window.SOBMember = function (E) {
     return h("button", { class: "primary", id: o.id || "export-menu", "data-export": 1, onclick: () => {
       m = Modal("Export / Share", h("div", { class: "xmenu" }, privacyToggle(),
         item("xm-dl", "download", "Download PDF", "Save a PDF to this device", { "data-dlpdf": 1 }, () => downloadReport(get(), o.period)),
+        item("xm-sharepdf", "share", "Share PDF on WhatsApp", "Sends the PDF file itself", { "data-sharepdf": 1 }, () => shareReport(get(), o.period)),
         item("xm-print", "print", "Print / Save as PDF", "Opens the print page", { "data-print": 1 }, () => printReport(get(), o.period)),
         o.wa ? item("xm-wa", "share", "Share on WhatsApp", "Opens WhatsApp with the message ready", { "data-wa": 1 }, () => waSend(o.wa())) : null,
         o.xlsx ? item("xm-xlsx", "download", "Download Excel", "An Excel workbook (.xlsx)", { "data-xlsx": 1 }, () => { const r = shownRep(get()); download(window.SOB.pdf.fileName(r.title || "SOB_report", today()).replace(/\.pdf$/i, ".xlsx"), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", window.SOB.xlsx.build(r, { generated: D.toDisplay(today()) })); toast("Excel file saved to your device."); }) : null,
@@ -7163,6 +7241,7 @@ add("Pay from savings", G.can(c, "loan.repay") && loan.status === "Active" && !l
   function finalStatements() {
     const YE = S.yearend, tb = FYM.table(st.db), closed = tb.slice().reverse().map((c) => ({ year: c.year, open: !(c.status === "Closed" || c.closedDate) })); if (!closed.length) return h("div", { class: "card", id: "final-statements" }, h("h2", { class: "sec" }, "Final statements for signing"), h("p", { class: "mute" }, "Define the financial years first (Financial Years screen). Then the statements for every year appear here."));
     const f = st.ye = Object.assign({ year: (closed.find((c) => !c.open) || closed[0]).year, who: "", copies: "both", per: "4", showId: "yes" }, st.ye || {});
+    const ye = () => ({ bytes: window.SOB.pdf.statements(YE.pdfModel(st.db, f.year, { ids: f.who ? [f.who] : null, copies: f.copies === "both" ? ["member", "admin"] : [f.copies], perPage: Number(f.per), showId: f.showId !== "no" }), { logo: S.reports.LOGO, shield: S.reports.SHIELD }), name: window.SOB.pdf.fileName("SOB Final statements FY" + f.year, today()) });
     const sel = (id, label, opts, val, on) => h("label", { class: "fld" }, label, h("select", { id, onchange: (e) => { on(e.target.value); } }, opts.map(([v, l]) => h("option", { value: v, selected: String(v) === String(val) }, l))));
     return h("div", { class: "card", id: "final-statements" }, h("h2", { class: "sec" }, "Final statements for signing"), h("p", { class: "mute" }, "Every transaction of the year, the subscription, the amount paid out, and a signature to acknowledge receipt. Print or save as PDF, then share on WhatsApp if you wish."),
       sel("ye-year", "Financial year", closed.map((c) => [c.year, "Financial Year " + c.year + (c.open ? " (open: preview, not final)" : "")]), f.year, (v) => { f.year = Number(v); }),
@@ -7170,7 +7249,8 @@ add("Pay from savings", G.can(c, "loan.repay") && loan.status === "Active" && !l
       sel("ye-copies", "Copies", [["both", "Member copy and Administration copy"], ["member", "Member copy only"], ["admin", "Administration copy only"]], f.copies, (v) => { f.copies = v; }),
       sel("ye-per", "Layout", [["4", "4 statements to a page"], ["1", "1 statement to a page"]], f.per, (v) => { f.per = v; }),
       sel("ye-id", "SOB ID on the statement", [["yes", "Show the SOB ID"], ["no", "Hide the SOB ID"]], f.showId, (v) => { f.showId = v; }),
-      h("div", { class: "row" }, h("button", { class: "primary", id: "ye-print", onclick: () => printReport({ title: "Final statements FY" + f.year, printHTML: (m) => YE.render(st.db, f.year, { ids: f.who ? [f.who] : null, copies: f.copies === "both" ? ["member", "admin"] : [f.copies], perPage: Number(f.per), showId: f.showId !== "no", toolbar: !!m.toolbar }) }, "Financial Year " + f.year) }, "Print / Save as PDF")));
+      h("div", { class: "row" }, h("button", { class: "primary", id: "ye-dl", onclick: act(async () => { const b = ye(); window.SOB.pdf.save(b.bytes, b.name); }, "PDF saved to your device.") }, "Download PDF"), h("button", { id: "ye-wa", onclick: act(async () => { const b = ye(); await sharePdf(b.bytes, b.name, "Final statements, Financial Year " + f.year + " - Sons of Bethel Savings Group"); }) }, "Share on WhatsApp"),
+        h("button", { id: "ye-print", onclick: () => printReport({ title: "Final statements FY" + f.year, printHTML: (m) => YE.render(st.db, f.year, Object.assign({ ids: f.who ? [f.who] : null, copies: f.copies === "both" ? ["member", "admin"] : [f.copies], perPage: Number(f.per), showId: f.showId !== "no" }, { toolbar: !!m.toolbar })) }, "Financial Year " + f.year) }, "Print")));
   }
   /* ---------- financial years: independent periods; only a recorded Balance Brought Forward opens a member's new year ---------- */
   function fyearsView() {
