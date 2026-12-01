@@ -9,6 +9,7 @@
   const api = factory(isNode ? require("./dates.js") : root.SOB.dates, isNode ? require("./ledger.js") : root.SOB.ledger, isNode ? require("./governance.js") : root.SOB.gov, isNode ? require("./loans.js") : root.SOB.loans, isNode ? require("./profit.js") : root.SOB.profit);
   if (isNode) module.exports = api; else { root.SOB = root.SOB || {}; root.SOB.cycle = api; }
 })(typeof self !== "undefined" ? self : this, function (dates, L, G, LN, P) {
+  const NOTE = 1000;   // a member is paid whole notes: what is left below UGX 1,000 goes to the General Reserve Fund (SOB decision, 1 Dec 2026)
   const SUBSCRIPTION_AMOUNT = 5000;   // the starting amount; the Administrator can change it (setSubscriptionPolicy), and every figure below follows the policy
   /* THE SUBSCRIPTION POLICY: amount and when it is taken. shareout = taken at the share-out (default); firstDeposit = taken from the member's first savings deposit of the financial year;
      separate = paid by the member as its own payment. In every case, whatever is still unpaid at the share-out is taken from the savings then (never below zero, the rest shown as outstanding). */
@@ -69,13 +70,13 @@
       const action = pos.savings <= 0 ? "NONE" : pos.withdrawable <= 0 ? "RETAIN_COMMITTED" : pos.committed > 0 ? "WITHDRAW_AVAILABLE" : "WITHDRAW_FULL";
       /* THE ANNUAL SUBSCRIPTION: every active member owes it for the year, new members too. Whoever has not already paid it is charged at the share-out, taken from the savings they
          are about to withdraw (never from savings committed to a guarantee, and never below zero). Whatever cannot be taken is shown as unpaid, never hidden. */
-      const subDue = subscriptionEntry(db, m.id, year) ? 0 : subAmount(db), subTake = Math.min(subDue, Math.max(0, pos.withdrawable)), payout = Math.max(0, pos.withdrawable) - subTake;
-      return { memberId: m.id, name: m.name, savings: pos.savings, committed: pos.committed, available: pos.available, withdraw: payout, grossWithdraw: pos.withdrawable, subscriptionDue: subDue, subscriptionDeducted: subTake, subscriptionUnpaid: subDue - subTake, retained: pos.savings > 0 ? pos.savings - pos.withdrawable : 0,
+      const subDue = subscriptionEntry(db, m.id, year) ? 0 : subAmount(db), subTake = Math.min(subDue, Math.max(0, pos.withdrawable)), exact = Math.max(0, pos.withdrawable) - subTake, payout = Math.floor(exact / NOTE) * NOTE, rounding = exact - payout;
+      return { memberId: m.id, name: m.name, savings: pos.savings, committed: pos.committed, available: pos.available, withdraw: payout, roundingToReserve: rounding, grossWithdraw: pos.withdrawable, subscriptionDue: subDue, subscriptionDeducted: subTake, subscriptionUnpaid: subDue - subTake, retained: pos.savings > 0 ? pos.savings - pos.withdrawable : 0,
         outstandingLoan: owing, eligibleForProfit: !hasLoan, savingsAction: action, guaranteeAtRisk: pos.committed, profit: "see Profit distribution" };
     });
-    const draws = rows.filter((r) => r.withdraw > 0 && r.savingsAction !== "NONE"), subs = rows.filter((r) => r.subscriptionDeducted > 0);
+    const draws = rows.filter((r) => (r.withdraw > 0 || r.roundingToReserve > 0) && r.savingsAction !== "NONE"), subs = rows.filter((r) => r.subscriptionDeducted > 0);
     return { year: Number(year), rows,
-      totals: { withdrawable: draws.reduce((a, r) => a + r.withdraw, 0), subscriptionsDeducted: subs.reduce((a, r) => a + r.subscriptionDeducted, 0), subscriptionsDeductedCount: subs.length, subscriptionsUnpaid: rows.reduce((a, r) => a + r.subscriptionUnpaid, 0), subscriptionsUnpaidCount: rows.filter((r) => r.subscriptionUnpaid > 0).length,
+      totals: { withdrawable: draws.reduce((a, r) => a + r.withdraw, 0), roundingToReserve: rows.reduce((a, r) => a + r.roundingToReserve, 0), subscriptionsDeducted: subs.reduce((a, r) => a + r.subscriptionDeducted, 0), subscriptionsDeductedCount: subs.length, subscriptionsUnpaid: rows.reduce((a, r) => a + r.subscriptionUnpaid, 0), subscriptionsUnpaidCount: rows.filter((r) => r.subscriptionUnpaid > 0).length,
         withdrawableByLoanHolders: draws.filter((r) => r.outstandingLoan > 0).reduce((a, r) => a + r.withdraw, 0),
         committedRetained: rows.reduce((a, r) => a + r.retained, 0),
         guaranteesAtRisk: rows.filter((r) => r.committed > 0).length,
@@ -109,7 +110,7 @@
     const ev = (db.shareOutEvents || []).find((e) => e.year === Number(year)); if (!ev) return null;
     const sum = (a, k) => (a || []).reduce((t, x) => t + (Number(x[k]) || 0), 0);
     return { year: Number(year), date: ev.date, executedBy: ev.executedBy, membersProcessed: (ev.entries || []).length, totalSavingsPaid: ev.totalWithdrawn || 0, subscriptionsDeducted: sum(ev.subscriptions, "amount"), subscriptionsDeductedCount: (ev.subscriptions || []).length,
-      guaranteedRetained: sum(ev.retainedCommitted, "retained"), guaranteedRetainedCount: (ev.retainedCommitted || []).length, loanHolders: ev.loanHolders || [], excludedFromProfit: ev.loanHolders || [],
+      roundedToReserve: ev.reserveRoundingTotal || 0, guaranteedRetained: sum(ev.retainedCommitted, "retained"), guaranteedRetainedCount: (ev.retainedCommitted || []).length, loanHolders: ev.loanHolders || [], excludedFromProfit: ev.loanHolders || [],
       subscriptionsOutstanding: sum(ev.subscriptionsUnpaid, "unpaid"), exceptions: [].concat((ev.subscriptionsUnpaid || []).map((x) => ({ memberId: x.memberId, text: "Subscription still owing: UGX " + Math.round(x.unpaid).toLocaleString("en-US") })), (ev.retainedCommitted || []).map((x) => ({ memberId: x.memberId, text: "Guarantee: UGX " + Math.round(x.retained).toLocaleString("en-US") + " stays in the account" })), (ev.loanHolders || []).map((x) => ({ memberId: x, text: "Loan still owed; no profit share" }))) };
   }
   function executeShareOut(db, ctx, year, o) {
@@ -134,6 +135,15 @@
       const t = G.createEntry(db, ctx, { date, memberId: r.memberId, amount: r.withdraw, type: "Share-Out", purpose: "December share-out " + year + (r.subscriptionDeducted ? " (after the UGX " + r.subscriptionDeducted + " subscription)" : "") + (r.retained ? " (UGX " + r.retained + " stays committed to guarantees)" : ""), shareOutId: event.id });
       event.entries.push({ memberId: r.memberId, savingsWithdrawn: r.withdraw, committedRetained: r.retained, entryId: t.id });
     });
+    /* 3) whole notes only: what is left below UGX 1,000 leaves the member and goes to the General Reserve Fund, with its own entry and a reserve record (never hidden from the audit trail) */
+    event.reserveRounding = [];
+    pv.rows.filter((r) => r.roundingToReserve > 0 && ["WITHDRAW_FULL", "WITHDRAW_AVAILABLE"].includes(r.savingsAction)).forEach((r) => {
+      const t = G.createEntry(db, ctx, { date, memberId: r.memberId, amount: r.roundingToReserve, type: "Reserve Rounding", purpose: "Under UGX " + NOTE.toLocaleString("en-US") + " left after paying whole notes: to the General Reserve Fund", forYear: year });
+      event.reserveRounding.push({ memberId: r.memberId, amount: r.roundingToReserve, entryId: t.id });
+    });
+    event.reserveRoundingTotal = event.reserveRounding.reduce((a, e) => a + e.amount, 0);
+    if (event.reserveRoundingTotal > 0) { const rid = G.uid("RSV"); (db.reserveFund = db.reserveFund || []).push({ id: rid, kind: "ROUNDING", date, amount: event.reserveRoundingTotal, evidence: "Share-out " + year + " (" + event.reserveRounding.length + " member(s))", reason: "Amounts under UGX " + NOTE.toLocaleString("en-US") + " left after paying whole notes", fyYear: year, postedYear: year, requestedBy: ctx.by, authorisedBy: ctx.approvedBy || null, createdAt: ctx.now, source: "Share-out rounding" });
+      event.reserveRecordId = rid; G.audit(db, ctx, "ReserveFund", rid, "Share-out rounding to reserve", null, { amount: event.reserveRoundingTotal, members: event.reserveRounding.length }, "Share-out " + year); }
     event.retainedCommitted = pv.rows.filter((r) => r.retained > 0).map((r) => ({ memberId: r.memberId, retained: r.retained }));
     event.totalWithdrawn = event.entries.reduce((a, e) => a + e.savingsWithdrawn, 0);
     (db.shareOutEvents = db.shareOutEvents || []).push(event);
@@ -144,5 +154,5 @@
   }
   function distributeProfit(db, ctx, a) { return P.distribute(db, ctx, a); }
 
-  return { SUBSCRIPTION_AMOUNT, TIMINGS, subscriptionPolicy, setSubscriptionPolicy, afterDeposit, subscriptionEntry, recordSubscription, subscriptionCompliance, ensureCycle, previewShareOut, validateShareOut, completionSummary, executeShareOut, distributeProfit };
+  return { SUBSCRIPTION_AMOUNT, NOTE, TIMINGS, subscriptionPolicy, setSubscriptionPolicy, afterDeposit, subscriptionEntry, recordSubscription, subscriptionCompliance, ensureCycle, previewShareOut, validateShareOut, completionSummary, executeShareOut, distributeProfit };
 });

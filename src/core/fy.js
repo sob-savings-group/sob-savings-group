@@ -10,7 +10,7 @@
   if (isNode) module.exports = api; else { root.SOB = root.SOB || {}; root.SOB.fy = api; }
 })(typeof self !== "undefined" ? self : this, function (dates, L, G) {
   const label = (y) => "FY" + y;
-  const SETTLEMENT = ["Share-Out", "Withdraw"];                       // recorded on the share-out day itself they close the old year
+  const SETTLEMENT = ["Share-Out", "Withdraw", "Reserve Rounding"];                       // recorded on the share-out day itself they close the old year
   const table = (db) => (db.yearCycles || []).filter((c) => c && c.year).slice().sort((a, b) => a.year - b.year).map((c) => Object.assign({}, c, { id: label(c.year), label: label(c.year) }));
   const byYear = (db, y) => table(db).find((c) => c.year === Number(y)) || null;
   const current = (db) => { const t = table(db); return t.filter((c) => c.status !== "Closed").pop() || t[t.length - 1] || null; };

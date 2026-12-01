@@ -58,6 +58,7 @@
       case "Expense": return { savings: 0, loan: 0, profit: 0, cashflow: -amt };
       case "Share-Out": return { savings: -amt, loan: 0, profit: 0, cashflow: -amt };
       // Approved offset of a member's savings against a historical loan: savings fall, no cash moves (the matching Historical Loan Repayment is its other half).
+      case "Reserve Rounding": return { savings: -amt, loan: 0, profit: 0, cashflow: 0 };   // the part of a share-out below one note (UGX 1,000): leaves the member, goes to the General Reserve Fund; no cash moves
       case "Savings Offset": return { savings: -amt, loan: 0, profit: 0, cashflow: 0 };
       case "Interest":
       case "Penalty": return { savings: 0, loan: -amt, profit: 0, cashflow: 0 };

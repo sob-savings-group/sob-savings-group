@@ -1,6 +1,6 @@
 /* SOB core/reserve — the SOB GENERAL RESERVE FUND.
    It belongs to SOB collectively, never to individual members, and it is fed ONLY by verified group profit that is still unallocated after the approved
-   distributions of a financial year. It can never receive members' savings, nor profit that has been approved for members but not yet collected.
+   distributions of a financial year. It receives no members' savings except the part of a share-out below one note (UGX 1,000), which SOB decided goes here; it can never receive other savings, nor profit that has been approved for members but not yet collected.
    Every movement (opening balance, transfer in, utilisation) needs supporting evidence, is initiated by the Super Admin and takes effect only when the
    Chairperson approves (see commands.js GATED); each is audited, dated and kept for ever. Nothing here touches a member's savings entry. */
 (function (root, factory) {
@@ -62,8 +62,8 @@
   function statement(db) {
     const tb = FY.table(db), es = live(db); let carry = 0; const rows = [];
     const yr = (e) => (e.postedYear === undefined ? e.fyYear : e.postedYear), years = tb.length ? tb.map((c) => c.year) : [...new Set(es.map(yr))].sort();
-    years.forEach((y) => { const of = es.filter((e) => Number(yr(e)) === y), sm = (k) => of.filter((e) => e.kind === k).reduce((a, e) => a + Number(e.amount), 0), op = sm("OPENING"), tr = sm("TRANSFER"), lo = sm("LOSS"), ut = sm("UTILIZATION");
-      rows.push({ year: y, label: "FY" + y, opening: carry, openingBalanceIntroduced: op, transfers: tr, losses: lo, utilization: ut, closing: carry + op + tr - lo - ut }); carry += op + tr - lo - ut; });
+    years.forEach((y) => { const of = es.filter((e) => Number(yr(e)) === y), sm = (k) => of.filter((e) => e.kind === k).reduce((a, e) => a + Number(e.amount), 0), op = sm("OPENING"), tr = sm("TRANSFER"), lo = sm("LOSS"), ut = sm("UTILIZATION"), ro = sm("ROUNDING");
+      rows.push({ year: y, label: "FY" + y, opening: carry, openingBalanceIntroduced: op, transfers: tr, rounding: ro, losses: lo, utilization: ut, closing: carry + op + tr + ro - lo - ut }); carry += op + tr + ro - lo - ut; });
     return { rows, balance: carry, entries: es };
   }
   /* Posts the year-end result (used by profitrec.settle): a gain is a TRANSFER, a loss is a LOSS. Dated on the share-out day that closed the year and attributed to that year. */

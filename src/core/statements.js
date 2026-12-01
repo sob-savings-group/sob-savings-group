@@ -14,7 +14,7 @@
   const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
   const monthName = (iso) => MONTHS[Number(iso.slice(5, 7)) - 1] + " " + iso.slice(0, 4);
   const TYPE_LABEL = { Savings: "Savings deposit", Withdraw: "Withdrawal", Profit: "Profit share", "Loan Disbursement": "Loan paid out", "Loan Repayment": "Loan repayment", Subscription: "Annual subscription", "Share-Out": "Annual share-out", "Bank Charge": "Bank charge", Penalty: "Penalty",
-    "Savings Offset": "Savings offset against a loan", "Historical Loan Disbursement": "Earlier loan paid out", "Historical Loan Repayment": "Earlier loan repayment", Income: "Income", Expense: "Expense" };
+    "Savings Offset": "Savings offset against a loan", "Reserve Rounding": "Under UGX 1,000 to reserve", "Historical Loan Disbursement": "Earlier loan paid out", "Historical Loan Repayment": "Earlier loan repayment", Income: "Income", Expense: "Expense" };
   const BUCKET = { Savings: "deposits", Profit: "profit", Withdraw: "withdrawals", "Bank Charge": "withdrawals", "Share-Out": "shareOuts", "Savings Offset": "offsets" };
   const NOTE_ACTION = /correct|void|restor|date|adjust|reclass|annot|note|offset|write|settle|decision|resolved|approved/i;
 

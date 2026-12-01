@@ -49,7 +49,7 @@
   }
   function generalReserve(db) {
     const st = RS.statement(db), rows = st.rows.map((r) => ({ year: r.label, opening: r.opening, openingRecorded: r.openingBalanceIntroduced, transfers: r.transfers, losses: r.losses, utilization: r.utilization, closing: r.closing }));
-    const ent = st.entries.map((e) => ({ date: dates.toDisplay(e.date), kind: e.kind === "OPENING" ? "Opening balance" : e.kind === "TRANSFER" ? "Transfer in" : e.kind === "LOSS" ? "Loss reflected" : "Used", amount: e.amount, authorisedBy: e.authorisedBy || "", evidence: e.evidence, reason: e.reason + (e.purpose ? " - " + e.purpose : "") }));
+    const ent = st.entries.map((e) => ({ date: dates.toDisplay(e.date), kind: e.kind === "ROUNDING" ? "Share-out rounding (under UGX 1,000)" : e.kind === "OPENING" ? "Opening balance" : e.kind === "TRANSFER" ? "Transfer in" : e.kind === "LOSS" ? "Loss reflected" : "Used", amount: e.amount, authorisedBy: e.authorisedBy || "", evidence: e.evidence, reason: e.reason + (e.purpose ? " - " + e.purpose : "") }));
     const rep = R("SOB General Reserve Fund (belongs to SOB collectively, not to members)", ["year", "opening", "openingRecorded", "transfers", "losses", "utilization", "closing"], rows, { balance: st.balance, movements: ent.length }, { year: "Financial year", opening: "Opening", openingRecorded: "Opening balance recorded", transfers: "Verified profit in", losses: "Verified losses", utilization: "Used", closing: "Closing" });
     rep.entries = ent; return rep;
   }
