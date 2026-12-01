@@ -4839,6 +4839,8 @@
   const api = factory(dep("dates", "dates.js"), dep("ledger", "ledger.js"), dep("fy", "fy.js"));
   if (isNode) module.exports = api; else { root.SOB = root.SOB || {}; root.SOB.yearend = api; }
 })(typeof self !== "undefined" ? self : this, function (D, L, FY) {
+  /* the official shield and eagle logo, as on every other report (looked up when printing, so load order never matters) */
+  const brand = () => { try { return (typeof module === "object" && module.exports ? require("./reports.js") : (self.SOB || {}).reports) || {}; } catch (e) { return {}; } };
   const num = (n) => Math.round(Number(n) || 0).toLocaleString("en-US");
   const esc = (v) => String(v == null ? "" : v).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const LABEL = { Savings: "Savings deposit", Withdraw: "Withdrawal", Profit: "Profit share", "Loan Disbursement": "Loan paid out", "Loan Repayment": "Loan repayment", Subscription: "Annual subscription", "Share-Out": "Share-out paid", "Bank Charge": "Bank charge", Penalty: "Penalty", Interest: "Loan interest", "Savings Offset": "Savings used for a loan" };
@@ -4873,7 +4875,7 @@
     const owes = s.loans.length ? '<div class="note">Loan still owed after the share-out: ' + s.loans.map((l) => esc(l.id) + " UGX " + num(l.owed)).join("; ") + ". It stays payable.</div>" : "";
     const unpaid = !s.subscriptionPaid ? '<div class="note">The annual subscription (UGX 5,000) for ' + s.year + " is not yet fully paid.</div>" : "";
     return '<section class="slip' + (big ? " big" : "") + (copy === "admin" ? " adm" : "") + '"><div class="rib">' + (copy === "admin" ? "ADMINISTRATION COPY" : "MEMBER COPY") + '</div>' +
-      '<div class="hd"><b>SONS OF BETHEL SAVINGS GROUP</b><span>Final statement - Financial Year ' + s.year + "</span></div>" +
+      '<div class="hd"><i class="lg sh"></i><i class="lg eg"></i><b>SONS OF BETHEL SAVINGS GROUP</b><span>Final statement - Financial Year ' + s.year + "</span></div>" +
       '<div class="who"><b>' + esc(s.name) + "</b> &nbsp; " + (showId === false ? "" : esc(s.memberId)) + (s.phone ? " &nbsp; " + esc(s.phone) : "") + '<span class="per">' + esc(D.toDisplay(s.from)) + " to " + esc(D.toDisplay(s.to)) + "</span></div>" +
       '<table class="tx"><thead><tr><th>Date</th><th>Details</th><th class="n">Savings</th><th class="n">Loan</th><th class="n">Balance</th></tr></thead><tbody>' + (s.opening ? '<tr><td></td><td>Brought forward</td><td></td><td></td><td class="n">' + num(s.opening) + "</td></tr>" : "") + (rows || '<tr><td colspan="5">No entries in this year.</td></tr>') + "</tbody></table>" +
       '<table class="sm">' + sum + "</table>" + owes + unpaid +
@@ -4884,7 +4886,9 @@
   const CSS = "@page{size:A4;margin:7mm}*{box-sizing:border-box}body{font:7.4pt/1.28 Arial,Helvetica,sans-serif;color:#111;margin:0}.pg{width:196mm;height:283mm;page-break-after:always;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:0}.pg.one{display:block}.pg:last-child{page-break-after:auto}" +
     ".slip{border:.4mm dashed #999;padding:3mm 3.2mm;position:relative;overflow:hidden;display:flex;flex-direction:column;gap:1.1mm}.slip.big{height:283mm;font-size:9.5pt;border:0;padding:6mm}" +
     ".rib{position:absolute;right:0;top:0;background:#5b2a86;color:#fff;font-size:6pt;letter-spacing:.4px;padding:.6mm 2mm;font-weight:700}.adm .rib{background:#7a1f44}" +
-    ".hd{display:flex;flex-direction:column;border-bottom:.35mm solid #5b2a86;padding-bottom:1mm;margin-right:24mm}.hd b{font-size:8.4pt;color:#5b2a86}.hd span{font-size:7pt}" +
+    ".hd{display:block;position:relative;min-height:9mm;padding-left:20mm;border-bottom:.35mm solid #5b2a86;padding-bottom:1mm;margin-right:24mm}.hd b,.hd span{display:block}.lg{position:absolute;top:0;width:9mm;height:9mm;background-repeat:no-repeat;background-position:center;background-size:contain;-webkit-print-color-adjust:exact;print-color-adjust:exact}.lg.sh{left:0}.lg.eg{left:10mm}.big .lg{width:14mm;height:14mm}.big .lg.eg{left:15mm}.big .hd{padding-left:31mm;min-height:14mm}" +
+    (() => { const B = brand(); return (B.SHIELD ? ".lg.sh{background-image:url(" + B.SHIELD + ")}" : "") + (B.LOGO ? ".lg.eg{background-image:url(" + B.LOGO + ")}" : ""); })() +
+    ".hd{}.hd b{font-size:8.4pt;color:#5b2a86}.hd span{font-size:7pt}" +
     ".who{display:flex;flex-wrap:wrap;gap:0 3mm;align-items:baseline;font-size:8pt}.per{margin-left:auto;font-size:6.6pt;color:#444}" +
     "table{border-collapse:collapse;width:100%}.tx th{background:#f1e9f8;text-align:left;font-size:6.6pt;border-bottom:.2mm solid #999}.tx td,.tx th{padding:.2mm .8mm}.tx td{border-bottom:.1mm solid #ddd;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:34mm}.tx td:nth-child(2){max-width:38mm}.n{text-align:right}.neg{color:#a01f30}" +
     ".sm{width:62%;margin-left:auto;font-size:7pt}.sm td{padding:.1mm .8mm;border-bottom:.1mm solid #eee}.note{font-size:6.6pt;color:#7a1f44}.ack{font-size:7pt;border:.2mm solid #5b2a86;padding:1mm 1.6mm;margin-top:auto}" +
@@ -7022,11 +7026,11 @@ add("Pay from savings", G.can(c, "loan.repay") && loan.status === "Active" && !l
   }
   /* FINAL STATEMENTS: one signed statement per member for a closed financial year, four to an A4 page; every statement is printed twice, a member copy and an administration copy. */
   function finalStatements() {
-    const YE = S.yearend, closed = FYM.table(st.db).filter((c) => c.status === "Closed" || c.closedDate); if (!closed.length) return null;
-    const f = st.ye = Object.assign({ year: closed[closed.length - 1].year, who: "", copies: "both", per: "4", showId: "yes" }, st.ye || {});
+    const YE = S.yearend, tb = FYM.table(st.db), closed = tb.slice().reverse().map((c) => ({ year: c.year, open: !(c.status === "Closed" || c.closedDate) })); if (!closed.length) return h("div", { class: "card", id: "final-statements" }, h("h2", { class: "sec" }, "Final statements for signing"), h("p", { class: "mute" }, "Define the financial years first (Financial Years screen). Then the statements for every year appear here."));
+    const f = st.ye = Object.assign({ year: (closed.find((c) => !c.open) || closed[0]).year, who: "", copies: "both", per: "4", showId: "yes" }, st.ye || {});
     const sel = (id, label, opts, val, on) => h("label", { class: "fld" }, label, h("select", { id, onchange: (e) => { on(e.target.value); } }, opts.map(([v, l]) => h("option", { value: v, selected: String(v) === String(val) }, l))));
     return h("div", { class: "card", id: "final-statements" }, h("h2", { class: "sec" }, "Final statements for signing"), h("p", { class: "mute" }, "Every transaction of the year, the subscription, the amount paid out, and a signature to acknowledge receipt. Print or save as PDF, then share on WhatsApp if you wish."),
-      sel("ye-year", "Financial year", closed.map((c) => [c.year, "Financial Year " + c.year]), f.year, (v) => { f.year = Number(v); }),
+      sel("ye-year", "Financial year", closed.map((c) => [c.year, "Financial Year " + c.year + (c.open ? " (open: preview, not final)" : "")]), f.year, (v) => { f.year = Number(v); }),
       sel("ye-who", "Members", [["", "All members"]].concat((st.db.members || []).filter((m) => m.status !== "Inactive").map((m) => [m.id, m.name + " (" + m.id + ")"])), f.who, (v) => { f.who = v; }),
       sel("ye-copies", "Copies", [["both", "Member copy and Administration copy"], ["member", "Member copy only"], ["admin", "Administration copy only"]], f.copies, (v) => { f.copies = v; }),
       sel("ye-per", "Layout", [["4", "4 statements to a page"], ["1", "1 statement to a page"]], f.per, (v) => { f.per = v; }),
