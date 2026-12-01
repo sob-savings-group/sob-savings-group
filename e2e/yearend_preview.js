@@ -35,12 +35,12 @@ let fails = 0; const ok = (c, m) => { console.log((c ? "  ok  " : "FAIL  ") + m)
 const server = () => S.readAll(env.ss), rems = () => server().reminders || [];
 (async () => {
   await new Promise((r) => srv.listen(0, r)); const base = "http://localhost:" + srv.address().port;
-  const b = await chromium.launch({ executablePath: process.env.CHROME || "/opt/pw-browsers/chromium", args: ["--no-sandbox"] }); const ctxB = await b.newContext({ viewport: { width: 400, height: 900 } }), pg = await ctxB.newPage(); const errs = []; pg.on("pageerror", (e) => errs.push(e.message));
+  const b = await chromium.launch({ executablePath: process.env.CHROME || "/opt/pw-browsers/chromium", args: ["--no-sandbox"] }); const ctxB = await b.newContext({ viewport: { width: 360, height: 740 } }), pg = await ctxB.newPage(); const errs = []; pg.on("pageerror", (e) => errs.push(e.message));
   await pg.goto(base + "/app/index.html"); await pg.waitForSelector("#login-go"); await pg.fill("#mid", "ADMIN"); await pg.fill("#pin", "admin-pin-1"); await pg.click("#login-go"); await pg.waitForSelector("#hero");
   await pg.evaluate(() => document.querySelector('[data-nav="shareout"]').click()); await pg.waitForSelector("#final-statements");
   ok(/preview, not final/.test(await pg.locator("#ye-year").innerText()), "before the share-out, the open year can be previewed");
   const [pop] = await Promise.all([ctxB.waitForEvent("page"), pg.click("#ye-print")]); await pop.waitForLoadState(); await pop.waitForTimeout(500);
-  ok(await pop.locator("section.slip").count() === 8, "4 members, two copies, before the share-out too (" + await pop.locator("section.slip").count() + ")"); ok(/not final/i.test(await pop.locator("body").innerText()), "marked as not final");
+  ok(await pop.locator("section.slip").count() === 8, "4 members, two copies, before the share-out too (" + await pop.locator("section.slip").count() + ")"); ok(/not final/i.test(await pop.locator("body").innerText()), "marked as not final"); ok(await pop.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), "the statements page fits a phone screen without sideways scrolling");
   const [dl] = await Promise.all([pg.waitForEvent("download"), pg.click("#ye-dl")]); const fn = dl.suggestedFilename(), bytes = fs.readFileSync(await dl.path());
   ok(/\.pdf$/i.test(fn) && bytes.slice(0, 5).toString() === "%PDF-" && bytes.length > 5000, "Download PDF saves a real PDF file (" + fn + ", " + bytes.length + " bytes)");
   ok((bytes.toString("latin1").match(/\/Type \/Page /g) || []).length >= 2, "the PDF has the member and administration pages");

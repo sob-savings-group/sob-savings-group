@@ -883,3 +883,7 @@ body:has(.login){background:linear-gradient(160deg,#1239a8 0,#2b64f5 100%);backg
 .so-pay{color:#5b2a86;font-size:1.05em}
 
 .upd-bar{position:fixed;left:8px;right:8px;top:8px;z-index:9999;display:flex;gap:10px;align-items:center;justify-content:space-between;background:#5b2a86;color:#fff;padding:10px 12px;border-radius:12px;box-shadow:0 4px 18px rgba(0,0,0,.3)}.upd-bar button{background:#fff;color:#5b2a86;border:0;font-weight:700;padding:8px 14px;border-radius:9px}
+
+/* toasts: long messages wrap inside the screen on a phone */
+.toast{box-sizing:border-box;width:calc(100% - 24px);max-width:420px}.toast>*{min-width:0;white-space:normal;overflow-wrap:anywhere}
+@keyframes toastin{from{transform:translateX(-50%) translateY(-10px);opacity:.6}}.toast{animation:toastin .2s ease-out}

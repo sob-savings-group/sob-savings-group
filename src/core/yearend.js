@@ -104,7 +104,7 @@
       large.forEach((s) => pages.push('<div class="pg one">' + slipHTML(s, cp, true, o.showId) + "</div>"));
     });
     const bar = o.toolbar ? '<div class="bar"><b>Final statements - Financial Year ' + year + ": " + list.length + " members, " + pages.length + ' pages' + (o.stamp ? " &middot; app version " + esc(o.stamp) : "") + '</b><button onclick="window.print()">Print / Save as PDF</button></div>' : "";
-    return "<!doctype html><html><head><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\"><title>Final statements FY" + year + "</title><style>" + CSS + "</style></head><body>" + bar + (pages.join("") || "<p>No members have entries in this financial year.</p>") + "</body></html>";
+    return "<!doctype html><html><head><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\"><title>Final statements FY" + year + "</title><style>" + CSS + "</style></head><body>" + bar + (o.toolbar ? "<script>(function(){var b=document.body,fit=function(){var w=document.documentElement.clientWidth;b.style.zoom=w<790?(w/790):1};fit();addEventListener('resize',fit);onbeforeprint=function(){b.style.zoom=1};onafterprint=fit})()</script>" : "") + (pages.join("") || "<p>No members have entries in this financial year.</p>") + "</body></html>";
   }
   return { slip, all, render, pdfModel, QUARTER_ROWS };
 });
