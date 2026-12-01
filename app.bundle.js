@@ -7807,6 +7807,14 @@ add("Pay from savings", G.can(c, "loan.repay") && loan.status === "Active" && !l
   if (navigator.onLine === false) offline();
   /* lets the app open from the phone even with no internet (the shell only; balances still need a connection) */
   try { if ("serviceWorker" in navigator && /^https:/.test(location.protocol)) navigator.serviceWorker.register("sw.js").catch(() => {}); } catch (e) { /* not available */ }
+  /* A tab left open for hours keeps the version it started with (even after an update is published). Look for a newer one now and then, and offer the update with one tap. */
+  (function updateWatch() {
+    const cur = ((Array.from(document.scripts).map((x) => x.src).find((u) => /app\.bundle\.js\?v=/.test(u)) || "").split("?v=")[1] || ""); if (!cur) return;
+    let shown = false;
+    const check = async () => { if (shown || navigator.onLine === false) return; try { const t = await (await fetch("index.html?cb=" + Date.now(), { cache: "no-store" })).text(), m = /app\.bundle\.js\?v=([\w-]+)/.exec(t);
+      if (m && m[1] !== cur) { shown = true; document.body.append(h("div", { class: "upd-bar", id: "update-bar", role: "status" }, h("span", null, "A newer version of the app is ready."), h("button", { class: "primary", id: "update-now", onclick: () => location.reload() }, "Update now"))); } } catch (e) { /* offline or blocked: try again later */ } };
+    setTimeout(check, 15000); setInterval(check, 180000); document.addEventListener("visibilitychange", () => { if (!document.hidden) check(); });
+  })();
   boot();
 })();
 
