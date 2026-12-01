@@ -822,11 +822,11 @@ add("Pay from savings", G.can(c, "loan.repay") && loan.status === "Active" && !l
   }
   /* FINAL STATEMENTS: one signed statement per member for a closed financial year, four to an A4 page; every statement is printed twice, a member copy and an administration copy. */
   function finalStatements() {
-    const YE = S.yearend, closed = FYM.table(st.db).filter((c) => c.status === "Closed" || c.closedDate); if (!closed.length) return null;
-    const f = st.ye = Object.assign({ year: closed[closed.length - 1].year, who: "", copies: "both", per: "4", showId: "yes" }, st.ye || {});
+    const YE = S.yearend, tb = FYM.table(st.db), closed = tb.slice().reverse().map((c) => ({ year: c.year, open: !(c.status === "Closed" || c.closedDate) })); if (!closed.length) return h("div", { class: "card", id: "final-statements" }, h("h2", { class: "sec" }, "Final statements for signing"), h("p", { class: "mute" }, "Define the financial years first (Financial Years screen). Then the statements for every year appear here."));
+    const f = st.ye = Object.assign({ year: (closed.find((c) => !c.open) || closed[0]).year, who: "", copies: "both", per: "4", showId: "yes" }, st.ye || {});
     const sel = (id, label, opts, val, on) => h("label", { class: "fld" }, label, h("select", { id, onchange: (e) => { on(e.target.value); } }, opts.map(([v, l]) => h("option", { value: v, selected: String(v) === String(val) }, l))));
     return h("div", { class: "card", id: "final-statements" }, h("h2", { class: "sec" }, "Final statements for signing"), h("p", { class: "mute" }, "Every transaction of the year, the subscription, the amount paid out, and a signature to acknowledge receipt. Print or save as PDF, then share on WhatsApp if you wish."),
-      sel("ye-year", "Financial year", closed.map((c) => [c.year, "Financial Year " + c.year]), f.year, (v) => { f.year = Number(v); }),
+      sel("ye-year", "Financial year", closed.map((c) => [c.year, "Financial Year " + c.year + (c.open ? " (open: preview, not final)" : "")]), f.year, (v) => { f.year = Number(v); }),
       sel("ye-who", "Members", [["", "All members"]].concat((st.db.members || []).filter((m) => m.status !== "Inactive").map((m) => [m.id, m.name + " (" + m.id + ")"])), f.who, (v) => { f.who = v; }),
       sel("ye-copies", "Copies", [["both", "Member copy and Administration copy"], ["member", "Member copy only"], ["admin", "Administration copy only"]], f.copies, (v) => { f.copies = v; }),
       sel("ye-per", "Layout", [["4", "4 statements to a page"], ["1", "1 statement to a page"]], f.per, (v) => { f.per = v; }),
