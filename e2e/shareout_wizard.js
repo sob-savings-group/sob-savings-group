@@ -45,7 +45,7 @@ const server = () => S.readAll(env.ss), rems = () => server().reminders || [];
   await pg.fill("#so-date", soYearDate); await pg.dispatchEvent("#so-date", "change"); await pg.waitForSelector("#so-checks");
   ok(await pg.locator('[data-code="NOT_DECEMBER"]').count() === 0, "a December date passes the date check");
   await pg.click("#so-next"); await pg.waitForSelector("#main table");
-  const prev = await pg.locator("#main").innerText(); ok(/Final payable/.test(prev) && /Guaranteed, retained/.test(prev) && /Excluded from profit/.test(prev), "step 2 shows every column and the grand totals"); ok(await pg.locator("#main tbody tr").count() === 4, "four members listed");
+  const prev = await pg.locator("#main").innerText(); ok(/To receive/.test(prev) && /Total to pay out/.test(prev) && /Guaranteed, retained/.test(prev) && /Excluded from profit/.test(prev), "step 2 shows every column and the grand totals"); ok(await pg.locator("#main tbody tr").count() === 4, "four members listed");
   await pg.click("#so-next"); await pg.waitForSelector("#so-confirm"); ok(/Permanent accounting entries/.test(await pg.locator("#so-confirm").innerText()) && /only be done once/.test(await pg.locator("#so-confirm").innerText()), "step 3 states the consequences");
   ok(await pg.locator("#so-next").isDisabled(), "cannot continue until the confirmation box is ticked"); await pg.check("#so-sure"); ok(!(await pg.locator("#so-next").isDisabled()), "ticking it lets the officer continue");
   await pg.click("#so-next"); await pg.waitForSelector("#so-run"); await pg.click("#exec-shareout"); await pg.waitForSelector("#so-pending");

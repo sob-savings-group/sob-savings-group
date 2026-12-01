@@ -879,3 +879,5 @@ body:has(.login){background:linear-gradient(160deg,#1239a8 0,#2b64f5 100%);backg
 .so-issue{padding:8px 0;border-top:1px solid var(--line,#e6e0ee);line-height:1.4}
 .so-issue:first-of-type{border-top:0}
 .so-issue.critical{color:#8a1c1c}
+
+.so-pay{color:#5b2a86;font-size:1.05em}
