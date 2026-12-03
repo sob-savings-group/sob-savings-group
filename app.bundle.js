@@ -4923,6 +4923,8 @@
   /* the official shield and eagle logo, as on every other report (looked up when printing, so load order never matters) */
   const brand = () => { try { return (typeof module === "object" && module.exports ? require("./reports.js") : (self.SOB || {}).reports) || {}; } catch (e) { return {}; } };
   const cycleMod = () => { try { return (typeof module === "object" && module.exports ? require("./cycle.js") : (self.SOB || {}).cycle) || null; } catch (e) { return null; } };
+  /* the officers named on every statement header (the same numbers as the report footer) */
+  const contacts = () => "Chairperson 0706 496 404  |  Treasurer 0755 924 822";
   const num = (n) => Math.round(Number(n) || 0).toLocaleString("en-US");
   const esc = (v) => String(v == null ? "" : v).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const LABEL = { Savings: "Savings deposit", Withdraw: "Withdrawal", Profit: "Profit share", "Loan Disbursement": "Loan paid out", "Loan Repayment": "Loan repayment", Subscription: "Annual subscription", "Share-Out": "Share-out paid", "Bank Charge": "Bank charge", Penalty: "Penalty", Interest: "Loan interest", "Savings Offset": "Savings used for a loan", "Reserve Rounding": "Under UGX 1,000 to reserve" };
@@ -4983,7 +4985,7 @@
     const sum = summaryLines(s).map((l) => "<tr><td>" + (l[2] ? "<b>" + l[0] + "</b>" : l[0]) + '</td><td class="n">' + (l[2] ? "<b>" + l[1] + "</b>" : l[1]) + "</td></tr>").join("");
     const notes = noteLines(s).map((x) => '<div class="note">' + esc(x) + "</div>").join(""), sl = sigLabels(copy);
     return '<section class="slip' + (big ? " big" : "") + (copy === "admin" ? " adm" : "") + '"><div class="rib">' + (copy === "admin" ? "ADMINISTRATION COPY" : "MEMBER COPY") + '</div>' +
-      '<div class="hd"><i class="lg sh"></i><i class="lg eg"></i><b>SONS OF BETHEL SAVINGS GROUP</b><span>Final statement - Financial Year ' + s.year + "</span></div>" +
+      '<div class="hd"><i class="lg sh"></i><i class="lg eg"></i><b>SONS OF BETHEL SAVINGS GROUP</b><span>Final statement - Financial Year ' + s.year + '</span><span class="ct">' + esc(contacts()) + "</span></div>" +
       '<div class="who"><b>' + esc(s.name) + "</b> &nbsp; " + (showId === false ? "" : esc(s.memberId)) + (s.phone ? " &nbsp; " + esc(s.phone) : "") + '<span class="per">' + esc(D.toDisplay(s.from)) + " to " + esc(D.toDisplay(s.to)) + "</span></div>" +
       '<table class="tx"><thead><tr><th>Date</th><th>Details</th><th class="n">Savings</th><th class="n">Loan</th><th class="n">Balance</th></tr></thead><tbody>' + (s.opening ? '<tr><td></td><td>Brought forward</td><td></td><td></td><td class="n">' + num(s.opening) + "</td></tr>" : "") + (rows || '<tr><td colspan="5">No entries in this year.</td></tr>') + "</tbody></table>" +
       '<table class="sm">' + sum + "</table>" + '<div class="nxt"><span>' + esc(nextOpening(s, copy)[0]) + "</span>" + '<b class="fill"><i>UGX</i><u>' + esc(String(nextOpening(s, copy)[1]).replace(/^UGX\s*/, "")) + "</u></b>" + "</div>" + notes +
@@ -4994,7 +4996,7 @@
   /* the same statements as plain data for the PDF file (no HTML): { title, perPage, slips: [ { copy, ribbon, ... } ] } in printing order */
   function pdfModel(db, year, o) {
     o = o || {}; const list = all(db, year, o.ids, o.date), copies = (o.copies && o.copies.length ? o.copies : ["member", "admin"]), per = Number(o.perPage) === 1 ? 1 : 4, slips = [];
-    const one = (s, cp) => ({ copy: cp, ribbon: cp === "admin" ? "ADMINISTRATION COPY" : "MEMBER COPY", heading: "Final statement - Financial Year " + s.year, name: s.name, idLine: [o.showId === false ? "" : s.memberId, s.phone].filter(Boolean).join("   "), period: D.toDisplay(s.from) + " to " + D.toDisplay(s.to),
+    const one = (s, cp) => ({ copy: cp, ribbon: cp === "admin" ? "ADMINISTRATION COPY" : "MEMBER COPY", heading: "Final statement - Financial Year " + s.year, contact: contacts(), name: s.name, idLine: [o.showId === false ? "" : s.memberId, s.phone].filter(Boolean).join("   "), period: D.toDisplay(s.from) + " to " + D.toDisplay(s.to),
       opening: s.opening ? num(s.opening) : "", rows: s.rows.map((r) => [r.date, r.details, money(r.savings), money(r.loan), num(r.balance)]), summary: summaryLines(s), next: nextOpening(s, cp), notes: noteLines(s), ack: ackText(s), sig: sigLabels(cp), ref: refText(s, o.showId) });
     copies.forEach((cp) => list.forEach((s) => slips.push(one(s, cp))));
     return { title: "Final statements FY" + year, year: Number(year), perPage: per, count: list.length, slips };
@@ -5004,7 +5006,7 @@
     ".rib{position:absolute;right:0;top:0;background:#5b2a86;color:#fff;font-size:6pt;letter-spacing:.4px;padding:.6mm 2mm;font-weight:700}.adm .rib{background:#7a1f44}" +
     ".hd{display:block;position:relative;min-height:9mm;padding-left:20mm;border-bottom:.35mm solid #5b2a86;padding-bottom:1mm;margin-right:24mm}.hd b,.hd span{display:block}.lg{position:absolute;top:0;width:9mm;height:9mm;background-repeat:no-repeat;background-position:center;background-size:contain;-webkit-print-color-adjust:exact;print-color-adjust:exact}.lg.sh{left:0}.lg.eg{left:10mm}.big .lg{width:14mm;height:14mm}.big .lg.eg{left:15mm}.big .hd{padding-left:31mm;min-height:14mm}" +
     (() => { const B = brand(); return (B.SHIELD ? ".lg.sh{background-image:url(" + B.SHIELD + ")}" : "") + (B.LOGO ? ".lg.eg{background-image:url(" + B.LOGO + ")}" : ""); })() +
-    ".hd{}.hd b{font-size:8.4pt;color:#5b2a86}.hd span{font-size:7pt}" +
+    ".hd{}.hd b{font-size:8.4pt;color:#5b2a86}.hd .ct{font-size:6.2pt;color:#5b2a86;font-weight:700;margin-top:.4mm}.hd span{font-size:7pt}" +
     ".who{display:flex;flex-wrap:wrap;gap:0 3mm;align-items:baseline;font-size:8pt}.per{margin-left:auto;font-size:6.6pt;color:#444}" +
     "table{border-collapse:collapse;width:100%}.tx th{background:#f1e9f8;text-align:left;font-size:6.6pt;border-bottom:.2mm solid #999}.tx td,.tx th{padding:.2mm .8mm}.tx td{border-bottom:.1mm solid #ddd;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:34mm}.tx td:nth-child(2){max-width:38mm}.n{text-align:right}.neg{color:#a01f30}" +
     ".sm{width:62%;margin-left:auto;font-size:7pt}.sm td{padding:.1mm .8mm;border-bottom:.1mm solid #eee}.note{font-size:6.6pt;color:#7a1f44}.ack{font-size:7pt;border:.2mm solid #5b2a86;padding:1mm 1.6mm;margin-top:2mm}" +
@@ -5732,8 +5734,8 @@
       let mx = x + 6; if (shield) { const sw = (shield.w / shield.h) * g.lh; pg.ops.push("q " + num(sw) + " 0 0 " + num(g.lh) + " " + num(mx) + " " + num(PH - top - 5 - g.lh) + " cm /Im2 Do Q"); mx += sw + 3; }
       if (logo) { const lw = (logo.w / logo.h) * g.lh; pg.ops.push("q " + num(lw) + " 0 0 " + num(g.lh) + " " + num(mx) + " " + num(PH - top - 5 - g.lh) + " cm /Im1 Do Q"); mx += lw + 6; }
       const tw = x + w - rw - 4 - mx, gl = words("SONS OF BETHEL SAVINGS GROUP", tw, true, g.name);
-      gl.forEach((ln, i) => T(pg, mx, top + 5 + g.name + i * g.name * 1.15, ln, true, g.name, PUR)); T(pg, mx, top + 5 + g.name + gl.length * g.name * 1.15 + 1, s.heading, false, g.head, INK);
-      const ly = Math.max(top + 5 + g.lh + 4, top + 5 + g.name + gl.length * g.name * 1.15 + 1 + 5); hline(pg, x + 6, x + w - 6, ly, PUR, 0.7);
+      gl.forEach((ln, i) => T(pg, mx, top + 5 + g.name + i * g.name * 1.15, ln, true, g.name, PUR)); T(pg, mx, top + 5 + g.name + gl.length * g.name * 1.15 + 1, s.heading, false, g.head, INK); const hy = top + 5 + g.name + gl.length * g.name * 1.15 + 1; if (s.contact) T(pg, mx, hy + g.head + 1.5, s.contact, true, g.small, PUR);
+      const ly = Math.max(top + 5 + g.lh + 4, top + 5 + g.name + gl.length * g.name * 1.15 + 1 + 5 + (s.contact ? g.small + 3 : 0)); hline(pg, x + 6, x + w - 6, ly, PUR, 0.7);
       let y = ly + 5 + g.name; T(pg, x + 6, y, s.name, true, g.name, INK); const nw = widthOf(clean(s.name), true, g.name); T(pg, x + 6 + nw + 8, y, s.idLine, false, g.fs + 0.6, INK); TR(pg, x + w - 6, y, s.period, false, g.small + 0.4, GREY);
       return y + 4;
     };
