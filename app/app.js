@@ -1505,6 +1505,23 @@ add("Pay from savings", G.can(c, "loan.repay") && loan.status === "Active" && !l
   /* lets the app open from the phone even with no internet (the shell only; balances still need a connection) */
   try { if ("serviceWorker" in navigator && /^https:/.test(location.protocol)) navigator.serviceWorker.register("sw.js").catch(() => {}); } catch (e) { /* not available */ }
   /* A tab left open for hours keeps the version it started with (even after an update is published). Look for a newer one now and then, and offer the update with one tap. */
+  /* SEARCH ON EVERY MEMBER LIST: any drop-down of members (its options are SOB IDs) gets a search box with the icon, wherever it appears now or later. Type an ID, a name or a phone number; a single match is chosen for you. */
+  (function memberSearch() {
+    const isMember = (sel) => { const o = Array.prototype.slice.call(sel.options).filter((x) => x.value); return o.length >= 3 && o.filter((x) => /^SOB-\d{3}$/.test(x.value)).length >= o.length * 0.8; };
+    const upgrade = (sel) => {
+      if (sel.dataset.msearch || sel.multiple || !isMember(sel)) return; sel.dataset.msearch = "1";
+      const all = Array.prototype.slice.call(sel.options).map((o) => ({ v: o.value, t: o.textContent, d: o.disabled })), blank = all.find((x) => !x.v);
+      const phones = {}; ((st.db && st.db.members) || []).forEach((m) => { phones[m.id] = (m.phone || "") + " " + (m.name || ""); });
+      const q = h("input", { type: "search", class: "msearch-in", placeholder: "Search by ID or name", autocomplete: "off", "aria-label": "Search members by ID or name" });
+      const box = h("div", { class: "msearch-box" }, Icon("search", 18), q); sel.parentNode.insertBefore(box, sel);
+      q.addEventListener("input", () => { const t = q.value.trim().toLowerCase(), keep = sel.value, hit = all.filter((x) => x.v && (!t || (x.v + " " + x.t + " " + (phones[x.v] || "")).toLowerCase().includes(t)));
+        sel.replaceChildren.apply(sel, (blank ? [h("option", { value: "" }, t && !hit.length ? "No member matches" : blank.t)] : []).concat(hit.map((x) => h("option", { value: x.v }, x.t))));
+        if (hit.some((x) => x.v === keep)) sel.value = keep; else if (t && hit.length === 1) sel.value = hit[0].v; else if (blank) sel.value = "";
+        if (sel.value !== keep) sel.dispatchEvent(new Event("change", { bubbles: true })); });
+    };
+    const sweep = (root) => { (root.querySelectorAll ? root.querySelectorAll("select") : []).forEach(upgrade); if (root.tagName === "SELECT") upgrade(root); };
+    new MutationObserver((ms) => ms.forEach((m) => m.addedNodes.forEach((n) => { if (n.nodeType === 1) sweep(n); }))).observe(document.body, { childList: true, subtree: true }); sweep(document.body);
+  })();
   (function updateWatch() {
     const cur = ((Array.from(document.scripts).map((x) => x.src).find((u) => /app\.bundle\.js\?v=/.test(u)) || "").split("?v=")[1] || ""); if (!cur) return;
     let shown = false;

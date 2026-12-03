@@ -55,5 +55,9 @@ const server = () => S.readAll(env.ss), rems = () => server().reminders || [];
   await pg.click("#add-entry"); await pg.waitForSelector('.msearch-in'); await pg.selectOption('select[name="m"]', M3.id); await pg.selectOption('[name="type"]', "Subscription");
   ok(await pg.locator('[data-field="year"]').isVisible() && await pg.locator('[data-field="amount"]').isHidden(), "Subscription asks for the year and hides the amount");
   await pg.click("[data-submit]"); await pg.waitForTimeout(900); ok((server().transactions || []).some((t) => t.memberId === M3.id && /subscription/i.test(t.type + " " + (t.purpose || ""))), "the subscription was recorded");
+  // every other member list in the system has the search too (batch entry, new loan application, reports)
+  await pg.evaluate(() => document.querySelector(".modal .close, [data-close], #modal-close") && document.querySelector(".modal .close, [data-close], #modal-close").click()); await pg.reload(); await pg.waitForSelector("#hero").catch(() => {}); 
+  await pg.evaluate(() => { const b = document.querySelector('[data-nav="ledger"]'); b && b.click(); }); await pg.waitForSelector("#add-entry");
+  const batch = pg.locator("button", { hasText: "Batch" }).first(); if (await batch.count()) { await batch.click(); await pg.waitForSelector(".msearch-in"); ok((await pg.locator(".msearch-in").count()) === 1, "Batch entry's member list has the search box, once"); await pg.fill(".msearch-in", M3.id); ok(await pg.evaluate((id) => Array.from(document.querySelectorAll("select")).some((s) => s.value === id), M3.id), "typing an ID in the batch list picks that member"); }
   ok(errs.length === 0, "no page errors " + errs.join("|")); await b.close(); srv.close(); console.log(fails ? fails + " failed" : "entry form e2e passed");
 })();

@@ -82,7 +82,7 @@
         inputs[f.name] = el0; return h("div", null, h("label", null, f.label), sel, txt);
       }
       if (f.type === "member") {   // search icon + type an ID, name or phone to narrow the list; tap the list to choose
-        const all = f.members || [], q = h("input", { type: "search", class: "msearch-in", placeholder: "Search by ID or name", autocomplete: "off", "aria-label": "Search member by ID or name" }), sel = h("select", { name: f.name, size: "1" });
+        const all = f.members || [], q = h("input", { type: "search", class: "msearch-in", placeholder: "Search by ID or name", autocomplete: "off", "aria-label": "Search member by ID or name" }), sel = h("select", { name: f.name, size: "1", "data-msearch": "1" });
         const fill = () => { const t = q.value.trim().toLowerCase(), keep = sel.value, hit = all.filter((m) => !t || (m.id + " " + m.name + " " + (m.phone || "")).toLowerCase().includes(t));
           sel.replaceChildren(...[h("option", { value: "" }, hit.length ? "Choose member (" + hit.length + ")" : "No member matches")].concat(hit.map((m) => h("option", { value: m.id }, m.id + " — " + m.name))));
           if (hit.some((m) => m.id === keep)) sel.value = keep; else if (t && hit.length === 1) sel.value = hit[0].id; sel.dispatchEvent(new Event("change", { bubbles: true })); };
