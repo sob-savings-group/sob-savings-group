@@ -81,6 +81,14 @@
         if (f.optional) { const blank = h("option", { value: "" }, "Not stated"); sel.insertBefore(blank, sel.firstChild); if (f.value == null || f.value === "") sel.value = ""; }
         inputs[f.name] = el0; return h("div", null, h("label", null, f.label), sel, txt);
       }
+      if (f.type === "member") {   // search icon + type an ID, name or phone to narrow the list; tap the list to choose
+        const all = f.members || [], q = h("input", { type: "search", class: "msearch-in", placeholder: "Search by ID or name", autocomplete: "off", "aria-label": "Search member by ID or name" }), sel = h("select", { name: f.name, size: "1" });
+        const fill = () => { const t = q.value.trim().toLowerCase(), keep = sel.value, hit = all.filter((m) => !t || (m.id + " " + m.name + " " + (m.phone || "")).toLowerCase().includes(t));
+          sel.replaceChildren(...[h("option", { value: "" }, hit.length ? "Choose member (" + hit.length + ")" : "No member matches")].concat(hit.map((m) => h("option", { value: m.id }, m.id + " — " + m.name))));
+          if (hit.some((m) => m.id === keep)) sel.value = keep; else if (t && hit.length === 1) sel.value = hit[0].id; sel.dispatchEvent(new Event("change", { bubbles: true })); };
+        q.addEventListener("input", fill); fill(); if (f.value) sel.value = f.value;
+        inputs[f.name] = sel; return h("div", { "data-field": f.name, class: "msearch" }, h("label", null, f.label), h("div", { class: "msearch-box" }, Icon("search", 18), q), sel);
+      }
       if (f.type === "chips") {   // tap to choose; "other" reveals a box only when the member needs something not on the list
         const OTHER = "__other__", box = h("div", { class: "chips wrap", role: "group", "aria-label": f.label }), txt = h("input", { type: f.otherType || "text", name: f.name + "__other", placeholder: f.otherPlaceholder || "Type here", "aria-label": f.label + " (other)" }); if (f.inputmode) txt.setAttribute("inputmode", f.inputmode); txt.hidden = true;
         let val = f.value != null ? f.value : ""; const all = f.choices.concat(f.other ? [{ value: OTHER, label: f.other }] : []);
@@ -89,13 +97,15 @@
         return h("div", null, h("label", null, f.label), box, txt);
       }
       if (isMoney(f)) { const mi = moneyInput(f); inputs[f.name] = { get value() { return mi.get(); }, set value(v) { mi.set(v); }, setAttribute() {}, el: mi.el }; return h("div", { "data-field": f.name }, h("label", null, f.label), mi.el); }
-      const el = f.options ? h("select", { name: f.name }, f.options.map((o) => h("option", { value: o.value ?? o }, o.label ?? o))) : h(f.type === "textarea" ? "textarea" : "input", { name: f.name, type: f.type || "text", value: f.value ?? "" });
+      const el = (f.options || f.optionsFor) ? h("select", { name: f.name }, (f.options || f.optionsFor({})).map((o) => h("option", { value: o.value ?? o }, o.label ?? o))) : h(f.type === "textarea" ? "textarea" : "input", { name: f.name, type: f.type || "text", value: f.value ?? "" });
       if (f.max) el.setAttribute("max", f.max); if (f.min != null) el.setAttribute("min", f.min); if (f.inputmode) el.setAttribute("inputmode", f.inputmode); if (f.type === "number" && !f.inputmode) el.setAttribute("inputmode", "decimal"); if (f.type === "date") el.required = true;
       if (f.value != null && f.options) el.value = f.value; inputs[f.name] = el; return h("div", { "data-field": f.name }, h("label", null, f.label), el);
     }));
     const showWhen = fields.filter((f) => typeof f.showWhen === "function" && f.type !== "note"), cur = () => { const v = {}; fields.forEach((f) => { if (f.type !== "note" && inputs[f.name]) v[f.name] = inputs[f.name].value; }); return v; };
-    const applyWhen = () => { if (!showWhen.length) return; const v = cur(); showWhen.forEach((f) => { const wrap = body.querySelector('[data-field="' + f.name + '"]'); if (wrap) wrap.hidden = !f.showWhen(v); }); };
-    body.addEventListener("change", applyWhen); body.addEventListener("input", applyWhen); setTimeout(applyWhen, 0);
+    const dyn = fields.filter((f) => typeof f.optionsFor === "function" && f.type !== "note"), sig = {};
+    const applyDyn = () => { if (!dyn.length) return; const v = cur(); dyn.forEach((f) => { const el = inputs[f.name], opts = f.optionsFor(v) || [], key = JSON.stringify(opts); if (!el || sig[f.name] === key) return; sig[f.name] = key; const keep = el.value; el.replaceChildren(...opts.map((o) => h("option", { value: o.value ?? o }, o.label ?? o))); if (opts.some((o) => String(o.value ?? o) === keep)) el.value = keep; }); };
+    const applyWhen = () => { applyDyn(); if (!showWhen.length) return; const v = cur(); showWhen.forEach((f) => { const wrap = body.querySelector('[data-field="' + f.name + '"]'); if (wrap) wrap.hidden = !f.showWhen(v); }); };
+    body.addEventListener("change", applyWhen); body.addEventListener("input", applyWhen); applyDyn(); setTimeout(applyWhen, 0);
     const err = h("div", { class: "err", role: "alert" });
     const m = Modal(title, h("div", null, body, err, h("div", { class: "row" }, h("button", { class: "primary", "data-submit": "1", onclick: async () => {
       const v = {}; fields.forEach((f) => { if (f.type !== "note") { const w = body.querySelector('[data-field="' + f.name + '"]'); v[f.name] = w && w.hidden ? "" : inputs[f.name].value; } });

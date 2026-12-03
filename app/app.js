@@ -113,7 +113,7 @@
       const help = R.OFFICERS.filter((o) => ["Treasurer", "Secretary"].includes(o[1]));
       box.className = "card login"; box.removeAttribute("style");
       box.replaceChildren(h("div", { class: "lg-head" }, brandMark("lg"), h("h1", { class: "hero" }, "Sons of Bethel"), h("div", { class: "tag" }, "Savings Group")),
-        h("div", { class: "lg-body" }, welcomeBox, signBox, regBox, toggle, problem, h("div", { id: "conn-status", class: "hint", role: "status" }, "")),
+        h("div", { class: "lg-body" }, welcomeBox, signBox, regBox, toggle, problem, h("div", { id: "conn-status", class: "hint", role: "status" }, st.live && !st.conn ? "Connecting to the SOB databases…" : "")),
         h("div", { class: "help" }, h("span", null, "Need help? Call:"), help.map((o, k) => h("a", { href: "tel:" + o[2].replace(/\s/g, "") }, o[1] + " " + o[2]))));
       let seen = false; try { seen = localStorage.getItem("sobReturning") === "1"; } catch (e) { /* storage not available */ }
       setMode(seen ? "have" : "welcome");
@@ -558,6 +558,26 @@
       box.replaceChildren(...(r.rows || []).map(row), r.error ? Banner("bad", r.error) : null, r.note ? h("p", { class: "mute" }, r.note) : null); if (go) go.disabled = !!r.error; };
     names.forEach((n) => { const e = q(n); if (e) { e.addEventListener("input", upd); e.addEventListener("change", upd); } }); upd();
   }
+  /* New ledger entry: pick the member (search by ID or name), then the list of what can be recorded for that member appears, and only the fields that type needs. */
+  function entryForm() {
+    const loansOf = (id) => (st.db.loans || []).filter((l) => l.memberId === id && l.status === "Active" && !l.voided);
+    const TYPES = (v) => { const base = ["Savings", "Withdraw"], hasLoan = v.m && loansOf(v.m).length; return base.concat(hasLoan ? ["Loan repayment"] : [], v.m ? ["Subscription"] : [], ["Expense", "Income", "Profit", "Bank Charge"]); };
+    const not = (...t) => (v) => t.indexOf(v.type) < 0;
+    Form("New ledger entry", [
+      { name: "m", label: "Member (type an ID or a name to search)", type: "member", members: st.db.members },
+      { name: "type", label: "What is this for?", optionsFor: TYPES },
+      { name: "loan", label: "Which loan?", showWhen: (v) => v.type === "Loan repayment", optionsFor: (v) => loansOf(v.m).map((l) => ({ value: l.id, label: l.id + " — owes " + ugx(L.loanOutstanding(l, st.db, today())) })) },
+      { name: "year", label: "Subscription year", type: "number", value: today().slice(0, 4), showWhen: (v) => v.type === "Subscription" },
+      { name: "amount", label: "Amount (UGX)", type: "number", showWhen: not("Subscription") },
+      dateF("date"),
+      { name: "purpose", label: "Purpose", other: true, options: purposeChoices(), showWhen: not("Subscription", "Loan repayment") }
+    ].concat(chargeFields((v) => v.type === "Withdraw")), act(async (f) => {
+      if (!f.m) throw new Error("Choose a member first (search by ID or name).");
+      if (f.type === "Loan repayment") { if (!f.loan) throw new Error("Choose which loan this repayment is for."); return commit("repayLoan", { loanId: f.loan, amount: f.amount, date: f.date }); }
+      if (f.type === "Subscription") return commit("recordSubscription", { memberId: f.m, year: Number(f.year), date: f.date });
+      return commit("createEntry", Object.assign({ memberId: f.m, type: f.type, amount: f.amount, date: f.date, purpose: f.purpose }, f.type === "Withdraw" ? chargeArgs(f) : {}));
+    }, "Entry recorded"), "Record");
+  }
   function repayForm(loan, id) {
     const m = Form("Record repayment", [{ name: "amount", label: "Amount (UGX)", type: "number" }, dateF("date", "Payment date (today unless you change it)")], act(async (f) => { await commit("repayLoan", { loanId: id, amount: f.amount, date: f.date }); M().remove(); openLoan(id); }, "Repayment recorded"));
     livePanel(m, ["amount", "date"], (g) => { const a = Number(g("amount")), d = g("date");
@@ -783,7 +803,7 @@ add("Pay from savings", G.can(c, "loan.repay") && loan.status === "Active" && !l
   /* ---------- ledger ---------- */
   function ledger() {
     const all = st.db.transactions.slice().sort((a, b) => (a.date < b.date ? 1 : -1));
-    return h("div", null, h("div", { class: "row" }, G.can(ctx(), "ledger.create") ? [h("button", { id: "batch-open", onclick: batchForm }, "Batch entry"), h("button", { class: "primary", id: "add-entry", onclick: () => Form("New ledger entry", [{ name: "m", label: "Member", options: st.db.members.map((m) => ({ value: m.id, label: m.name })) }, { name: "type", label: "Type", options: ["Savings", "Withdraw", "Expense", "Income", "Profit", "Bank Charge"] }, { name: "amount", label: "Amount (UGX)", type: "number" }, dateF("date"), { name: "purpose", label: "Purpose", other: true, options: purposeChoices() }].concat(chargeFields((v) => v.type === "Withdraw")), act(async (f) => commit("createEntry", Object.assign({ memberId: f.m, type: f.type, amount: f.amount, date: f.date, purpose: f.purpose }, f.type === "Withdraw" ? chargeArgs(f) : {})), "Entry recorded")) }, "New entry")] : null),
+    return h("div", null, h("div", { class: "row" }, G.can(ctx(), "ledger.create") ? [h("button", { id: "batch-open", onclick: batchForm }, "Batch entry"), h("button", { class: "primary", id: "add-entry", onclick: entryForm }, "New entry")] : null),
       Searchable("Search ledger", (q) => { const hit = all.filter((t) => !q || (nameOf(t.memberId) + " " + t.memberId + " " + t.type + " " + (t.purpose || "") + " " + t.amount + " " + D.toDisplay(t.date)).toLowerCase().includes(q)), rows = hit.slice(0, 200);
       return h("div", null, h("p", { class: "mute", style: "font-size:13px" }, hit.length > rows.length ? "Showing the latest " + rows.length + " of " + hit.length + " — type in the search box to narrow." : hit.length + " entries"), Table([{ label: "Date", m: "s2", render: (t) => D.toDisplay(t.date) }, { label: "Member", m: "t", render: (t) => nameOf(t.memberId) }, { label: "Type", m: "s", key: "type" }, { label: "Amount", num: 1, m: "v", render: (t) => num(t.amount) }, { label: "State", m: "b", render: (t) => t.voided ? badge("Voided", "bad") : t.approvalStatus === "PendingApproval" ? badge("Awaiting Chairperson", "warn") : t.approvalStatus === "Rejected" ? badge("Rejected", "bad") : badge("Counted", "ok") }], rows, (t) => openEntry(t.id))); }));
   }
@@ -1072,7 +1092,7 @@ add("Pay from savings", G.can(c, "loan.repay") && loan.status === "Active" && !l
     const fields = [{ name: "amount", label: "Airtime amount (UGX) — tap one. Up to " + num(e.remaining) + " left in " + D.monthYear(today()), type: "chips", choices: [1000, 2000, 5000, 10000].filter((x) => x <= e.remaining).map((x) => ({ value: x, label: num(x) })), other: "Another amount", otherType: "number", inputmode: "numeric", otherPlaceholder: "Amount in UGX" }];
     const myPhone = ((st.db.members.find((m) => m.id === memberId) || {}).phone) || "";
     fields.push(myPhone ? { name: "phone", label: "Send the airtime to", type: "chips", choices: [{ value: myPhone, label: "My number " + myPhone }], value: myPhone, other: "Another number", otherType: "tel", inputmode: "tel", otherPlaceholder: "e.g. 0772123456" } : { name: "phone", label: "Phone to receive airtime (e.g. 0772123456)", value: "" });
-    if (isStaff()) fields.unshift({ name: "m", label: "Member", options: st.db.members.map((m) => ({ value: m.id, label: m.name })) });
+    if (isStaff()) fields.unshift({ name: "m", label: "Member (search by ID or name)", type: "member", members: st.db.members });
     Form("Request airtime", fields, act(async (f) => commit("requestAirtime", { memberId: f.m || memberId, amount: Number(f.amount), phone: f.phone }), "Request sent (total with UGX " + AT.SMS_FEE + " SMS fee will be deducted from savings when fulfilled)"), "Submit request");
   }
   function airtime() {
@@ -1267,7 +1287,7 @@ add("Pay from savings", G.can(c, "loan.repay") && loan.status === "Active" && !l
       h("div", { class: "grid" }, ["QUEUED", "DRY_RUN", "SENT", "FAILED", "SKIPPED"].map((k) => Card(k.replace("_", "-"), String(sum[k] || 0)))),
       h("div", { class: "row" }, h("button", { class: "primary", id: "process-outbox", onclick: act(proc) }, "Process outbox"),
         h("button", { id: "notice-open", onclick: noticeForm }, "Send a message"), h("button", { id: "numbers-open", onclick: numbersForm }, "Phone numbers"),
-        h("button", { id: "send-message", onclick: () => Form("Message a member", [{ name: "m", label: "Member", options: st.db.members.map((m) => ({ value: m.id, label: m.name })) }, { name: "channel", label: "Channel", options: ["SMS", "WHATSAPP"] }, { name: "text", label: "Message (max 320 characters)", type: "textarea" }], act(async (f) => commit("sendMessage", { memberId: f.m, channel: f.channel, text: f.text }), "Queued in the outbox")) }, "New message")),
+        h("button", { id: "send-message", onclick: () => Form("Message a member", [{ name: "m", label: "Member (search by ID or name)", type: "member", members: st.db.members }, { name: "channel", label: "Channel", options: ["SMS", "WHATSAPP"] }, { name: "text", label: "Message (max 320 characters)", type: "textarea" }], act(async (f) => commit("sendMessage", { memberId: f.m, channel: f.channel, text: f.text }), "Queued in the outbox")) }, "New message")),
       Table([{ label: "Created", render: (m) => D.toDisplay(String(m.createdAt).slice(0, 10)) }, { label: "To", render: (m) => m.to === "ADMIN" ? "Admin phone" : (m.memberId ? nameOf(m.memberId) + " " : "") + m.to }, { label: "Channel", key: "channel" }, { label: "Message", key: "body" },
         { label: "Status", render: (m) => badge(m.status, m.status === "SENT" ? "ok" : m.status === "FAILED" ? "bad" : m.status === "QUEUED" || m.status === "DRY_RUN" ? "warn" : "mute") }, { label: "Note", key: "reason" },
         { label: "", render: (m) => ["SENT", "CANCELLED"].includes(m.status) ? "" : h("button", { "data-cancel-msg": m.id, onclick: () => Form("Cancel message", [{ name: "reason", label: "Reason (required)" }], act(async (f) => commit("cancelMessage", { id: m.id, reason: f.reason }), "Cancelled")) }, "Cancel") }], ob),
@@ -1416,7 +1436,10 @@ add("Pay from savings", G.can(c, "loan.repay") && loan.status === "Active" && !l
   const VIEWS = { menu: menuScreen, fyears: fyearsView, reminders: remindersView, reserve: reserveView, status: statusView, content: GR.staffView, grow: GR.memberView, profit, approvals, airtime, messages, system, dash: dashboard, members, loans, ledger, subs, shareout, reports, recon, audit, home: MV.home, savings: MV.savings, myloans: MV.loans, myguar: MV.guarantees, more: MV.more, mysubs: MV.subs, myshare: MV.share };
 
   /* ---------- boot ---------- */
-  const paintConn = (r) => { const cs = document.getElementById("conn-status"); if (!cs || !r) return; cs.className = "hint"; if (!r.ok) cs.textContent = "Not connected to the SOB records."; else if (CFG.build && r.build && r.build !== CFG.build) { cs.textContent = "Connected, but the SOB backend is older than this app (server " + String(r.build).slice(0, 6) + ", app " + String(CFG.build || "").slice(0, 6) + "). Admin: redeploy the latest Code_Ledger.gs as a New version of the same deployment."; cs.className = "hint warn"; } else cs.textContent = "✓ Connected to the SOB records" + (r.build ? " (app " + String(CFG.build || "").slice(0, 6) + " · server " + String(r.build).slice(0, 6) + ")" : "") + "."; };
+  const paintConn = (r) => { const cs = document.getElementById("conn-status"); if (!cs || !r) return; cs.className = "hint"; const ab = String(CFG.build || "").slice(0, 6), sb = String(r.build || "").slice(0, 6);
+    if (!r.ok) { cs.textContent = "Can't reach the SOB databases right now. Check your data or Wi-Fi, then try again."; cs.className = "hint warn"; }
+    else if (CFG.build && r.build && r.build !== CFG.build) { cs.textContent = "Connected, but the SOB databases are on an older version (server " + sb + ", app " + ab + "). Admin: redeploy the latest Code_Ledger.gs as a New version of the same deployment."; cs.className = "hint warn"; }
+    else cs.textContent = "✓ Live with the SOB databases" + (r.build ? " · app " + ab + " · server " + sb : "") + ". Let's go!"; };
   const connBanner = (host, err) => { host.replaceChildren(Banner("warn", "Cannot reach the SOB records. Your ID and password are fine."), h("div", { class: "hint", id: "login-problem-detail" }, friendly(err)), err && /^ENDPOINT_/.test(err.code || "") ? h("div", { class: "hint", id: "login-admin-detail" }, "For the Admin: " + String(err.message || "").replace(/^[A-Z_]+:\s*/, "")) : null, h("div", { class: "hint" }, "Please tell " + R.OFFICERS.filter((o) => ["Treasurer", "Secretary"].includes(o[1])).map((o) => o[0] + " (" + o[2] + ")").join(" or ") + ".")); };
   async function boot() {
     if (CFG.notConfigured || (!CFG.ledgerUrl && !CFG.demo)) { app.append(State("error", "SOB is not switched on yet. Please contact " + R.OFFICERS.filter((o) => ["Treasurer", "Secretary"].includes(o[1])).map((o) => o[0] + " on " + o[2]).join(" or ") + ".")); return; }

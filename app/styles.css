@@ -887,3 +887,7 @@ body:has(.login){background:linear-gradient(160deg,#1239a8 0,#2b64f5 100%);backg
 /* toasts: long messages wrap inside the screen on a phone */
 .toast{box-sizing:border-box;width:calc(100% - 24px);max-width:420px}.toast>*{min-width:0;white-space:normal;overflow-wrap:anywhere}
 @keyframes toastin{from{transform:translateX(-50%) translateY(-10px);opacity:.6}}.toast{animation:toastin .2s ease-out}
+
+.msearch-box{display:flex;align-items:center;gap:8px;border:1px solid var(--line,#cfd6e4);border-radius:12px;padding:0 12px;background:#fff;margin:4px 0 8px}
+.msearch-box .ic{opacity:.6;display:inline-flex}.msearch-box input{border:0;outline:0;flex:1;min-width:0;min-height:44px;background:transparent;font-size:16px;margin:0;padding:0}
+.msearch select{width:100%}
