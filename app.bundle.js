@@ -4929,10 +4929,12 @@
   const QUARTER_ROWS = 17;   // lines that fit in a quarter page; longer statements are printed on a page of their own
   const clip = (s, n) => { s = String(s || "").replace(/\s+/g, " ").trim(); return s.length > n ? s.slice(0, n - 1) + "…" : s; };
 
-  function slip(db, memberId, year, pvRows) {
+  /* an OPEN year is shown as at today, or as at the planned share-out date when that is still ahead (so the envelope amounts, loan interest and the signed date are those of payout day) */
+  const asOfOf = (cyc, asOf) => cyc.closedDate || (asOf && D.isISO(asOf) && asOf > D.todayISO() && D.yearOf(asOf) === cyc.year ? asOf : D.todayISO());
+  function slip(db, memberId, year, pvRows, asOf) {
     const m = (db.members || []).find((x) => x.id === memberId); if (!m) throw new Error("UNKNOWN_MEMBER: " + memberId);
     const tb = FY.table(db), cyc = tb.find((c) => c.year === Number(year)); if (!cyc) throw new Error("NOT_FOUND: financial year " + year);
-    const to = cyc.closedDate || D.todayISO(), opening = FY.openingOf(db, cyc.year, memberId);
+    const to = asOfOf(cyc, asOf), opening = FY.openingOf(db, cyc.year, memberId);
     const mine = L.activeTransactions(db).filter((t) => t.memberId === memberId && FY.yearOfEntry(db, t, tb) === cyc.year).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : (a.createdAt || "") < (b.createdAt || "") ? -1 : 1));
     let bal = opening; const tot = { saved: 0, profit: 0, withdrawn: 0, subscription: 0, charges: 0, shareOut: 0, loansTaken: 0, loansRepaid: 0, rounding: 0 };
     const rows = mine.map((t) => {
@@ -4946,13 +4948,13 @@
     const loans = L.activeLoans(db).filter((l) => l.memberId === memberId && D.isISO(l.date) && l.date <= to).map((l) => ({ id: l.id, owed: Math.max(0, L.loanOutstanding(l, db, to)) })).filter((l) => l.owed > 0);
     const subPaid = L.activeTransactions(db).some((t) => t.type === "Subscription" && t.memberId === memberId && Number(t.forYear) === cyc.year);
     /* before the share-out is run there is nothing paid yet: show what WOULD be paid (clearly marked), so a preview never reads "0" */
-    let projected = null; if (!(db.shareOutEvents || []).some((e) => e.year === cyc.year) && !tot.shareOut) { const CY = cycleMod(), r = pvRows ? pvRows.find((x) => x.memberId === memberId) : CY && CY.previewShareOut(db, cyc.year, to).rows.find((x) => x.memberId === memberId); if (r) projected = { payout: r.withdraw, subscription: r.subscriptionDeducted, rounding: r.roundingToReserve, left: bal - r.subscriptionDeducted - r.withdraw - r.roundingToReserve }; }
-    return { memberId, name: m.name, phone: m.phone || "", year: cyc.year, projected, from: cyc.openedDate, to, closed: !!cyc.closedDate, opening, rows, closing: bal, totals: tot, loans, subscriptionPaid: subPaid, subscriptionAmount: (((db.policy || []).find((p) => p.id === "subscription-policy") || {}).amount > 0 ? Number(((db.policy || []).find((p) => p.id === "subscription-policy") || {}).amount) : 5000), shareOutDate: ((db.shareOutEvents || []).find((e) => e.year === cyc.year) || {}).date || "", guarantees: (db.guarantees || []).filter((g) => g.guarantorId === memberId && L.liveGuarantee(g) && L.guaranteeRemaining(g) > 0).map((g) => ({ loanId: g.loanId, borrower: ((db.members || []).find((x) => x.id === ((db.loans || []).find((l) => l.id === g.loanId) || {}).memberId) || {}).name || "", amount: L.guaranteeRemaining(g) })), paidOut: tot.shareOut, ref: "YE-" + cyc.year + "-" + memberId.replace(/^SOB-/, "") };
+    let projected = null; if (!(db.shareOutEvents || []).some((e) => e.year === cyc.year) && !tot.shareOut) { const CY = cycleMod(), r = pvRows ? pvRows.find((x) => x.memberId === memberId) : CY && CY.previewShareOut(db, cyc.year, to).rows.find((x) => x.memberId === memberId); if (r) projected = { payout: r.withdraw, subscription: r.subscriptionDeducted, subUnpaid: r.subscriptionUnpaid || 0, rounding: r.roundingToReserve, left: bal - r.subscriptionDeducted - r.withdraw - r.roundingToReserve }; }
+    return { memberId, name: m.name, phone: m.phone || "", year: cyc.year, projected, from: cyc.openedDate, to, closed: !!cyc.closedDate, opening, rows, closing: bal, totals: tot, loans, subscriptionPaid: subPaid, subscriptionAmount: (((db.policy || []).find((p) => p.id === "subscription-policy") || {}).amount > 0 ? Number(((db.policy || []).find((p) => p.id === "subscription-policy") || {}).amount) : 5000), shareOutDate: projected && to > D.todayISO() ? to : ((db.shareOutEvents || []).find((e) => e.year === cyc.year) || {}).date || "", guarantees: (db.guarantees || []).filter((g) => g.guarantorId === memberId && L.liveGuarantee(g) && L.guaranteeRemaining(g) > 0).map((g) => ({ loanId: g.loanId, borrower: ((db.members || []).find((x) => x.id === ((db.loans || []).find((l) => l.id === g.loanId) || {}).memberId) || {}).name || "", amount: L.guaranteeRemaining(g) })), paidOut: tot.shareOut, ref: "YE-" + cyc.year + "-" + memberId.replace(/^SOB-/, "") };
   }
   /* every statement of a year. The share-out preview is worked out ONCE for everybody (not once per member), inside one ledger index, so 100+ members stay fast */
-  const all = (db, year, ids) => L.indexed(db, () => { const set = ids && ids.length ? new Set(ids) : null, cyc = FY.table(db).find((c) => c.year === Number(year)), CY = cycleMod(); let pv = null;
-    if (cyc && CY && !(db.shareOutEvents || []).some((e) => e.year === cyc.year)) { try { pv = CY.previewShareOut(db, cyc.year, cyc.closedDate || D.todayISO()).rows; } catch (e) { pv = null; } }
-    return (db.members || []).filter((m) => m.status !== "Inactive" && (!set || set.has(m.id))).map((m) => slip(db, m.id, year, pv || undefined)).filter((s) => s.rows.length || s.opening || s.closing); });
+  const all = (db, year, ids, asOf) => L.indexed(db, () => { const set = ids && ids.length ? new Set(ids) : null, cyc = FY.table(db).find((c) => c.year === Number(year)), CY = cycleMod(); let pv = null;
+    if (cyc && CY && !(db.shareOutEvents || []).some((e) => e.year === cyc.year)) { try { pv = CY.previewShareOut(db, cyc.year, asOfOf(cyc, asOf)).rows; } catch (e) { pv = null; } }
+    return (db.members || []).filter((m) => m.status !== "Inactive" && (!set || set.has(m.id))).map((m) => slip(db, m.id, year, pv || undefined, asOf)).filter((s) => s.rows.length || s.opening || s.closing); });
 
   /* ---------- the printed page ---------- */
   /* the words of a statement, as plain data: the printed page and the downloaded PDF are both made from these, so they always say the same thing */
@@ -4961,15 +4963,16 @@
     if (t.profit) out.push(["Profit share", num(t.profit)]); if (t.withdrawn) out.push(["Withdrawals", "-" + num(t.withdrawn)]); if (t.charges) out.push(["Bank charges", "-" + num(t.charges)]); if (t.subscription) out.push(["Subscription deducted", "-" + num(t.subscription)]);
     if (s.projected) { if (s.projected.subscription) out.push(["Subscription to be deducted", "-" + num(s.projected.subscription)]); out.push(["To be paid at share-out", num(s.projected.payout), true]); if (s.projected.rounding) out.push(["Under UGX 1,000, to reserve", "-" + num(s.projected.rounding)]); out.push(["Stays in the account", num(s.projected.left)]); }
     else { out.push(["Paid out at share-out", num(t.shareOut), true]); if (t.rounding) out.push(["Under UGX 1,000, to reserve", "-" + num(t.rounding)]); out.push(["Left in the account", num(s.closing)]); }
-    const nxt = "FY" + s.year + "/" + (Number(s.year) + 1), open = s.projected ? s.projected.left : s.closing;
-    out.push(["Opening savings " + nxt, num(open), true]);   // what the member starts the next financial year with
     return out;
   }
+  /* what the member starts the next financial year with: its own coloured box on every statement (mandatory) */
+  function nextOpening(s) { return ["Opening savings FY" + s.year + "/" + (Number(s.year) + 1), "UGX " + num(s.projected ? s.projected.left : s.closing)]; }
   function noteLines(s) {
     const out = [];
     if (s.loans.length) out.push(["owes", "Loan still owed after the share-out: " + s.loans.map((l) => l.id + " UGX " + num(l.owed)).join("; ") + ". It stays payable."]);
     if (s.guarantees.length) out.push(["guar", "Guarantor: your savings of UGX " + num(s.guarantees.reduce((a, g) => a + g.amount, 0)) + " stay in the account for " + s.guarantees.map((g) => g.loanId + (g.borrower ? " (" + g.borrower + ")" : "") + " UGX " + num(g.amount)).join("; ") + " until repayments release them."]);
-    if (!s.subscriptionPaid) out.push(["unpaid", "The annual subscription (UGX " + num(s.subscriptionAmount) + ") for " + s.year + " is not yet fully paid."]);
+    if (s.projected && s.projected.subscription > 0 && !s.projected.subUnpaid) out.push(["subok", "The annual subscription (UGX " + num(s.projected.subscription) + ") for " + s.year + " is already taken off the share-out above. This is your final amount."]);
+    else if (!s.subscriptionPaid) out.push(["unpaid", "The annual subscription (UGX " + num(s.subscriptionAmount) + ") for " + s.year + " is not yet fully paid."]);
     return out.map((x) => x[1]);
   }
   const ackText = (s) => "I acknowledge that I have received UGX " + num(s.projected ? s.projected.payout : s.paidOut) + " as my share-out" + (s.shareOutDate ? " of " + D.toDisplay(s.shareOutDate) : "") + " for Financial Year " + s.year + ", and that the entries above are correct.";
@@ -4984,21 +4987,21 @@
       '<div class="hd"><i class="lg sh"></i><i class="lg eg"></i><b>SONS OF BETHEL SAVINGS GROUP</b><span>Final statement - Financial Year ' + s.year + "</span></div>" +
       '<div class="who"><b>' + esc(s.name) + "</b> &nbsp; " + (showId === false ? "" : esc(s.memberId)) + (s.phone ? " &nbsp; " + esc(s.phone) : "") + '<span class="per">' + esc(D.toDisplay(s.from)) + " to " + esc(D.toDisplay(s.to)) + "</span></div>" +
       '<table class="tx"><thead><tr><th>Date</th><th>Details</th><th class="n">Savings</th><th class="n">Loan</th><th class="n">Balance</th></tr></thead><tbody>' + (s.opening ? '<tr><td></td><td>Brought forward</td><td></td><td></td><td class="n">' + num(s.opening) + "</td></tr>" : "") + (rows || '<tr><td colspan="5">No entries in this year.</td></tr>') + "</tbody></table>" +
-      '<table class="sm">' + sum + "</table>" + notes +
+      '<table class="sm">' + sum + "</table>" + '<div class="nxt"><span>' + esc(nextOpening(s)[0]) + "</span><b>" + esc(nextOpening(s)[1]) + "</b></div>" + notes +
       '<div class="ack">' + esc(ackText(s)).replace(/UGX [\d,]+/, (m) => "<b>" + m + "</b>") + "</div>" +
       '<div class="sig"><div><i></i>' + sl[0] + "</div><div><i></i>" + sl[1] + "</div><div><i></i>" + sl[2] + "</div></div>" +
       '<div class="ref">' + esc(refText(s, showId)) + "</div></section>";
   }
   /* the same statements as plain data for the PDF file (no HTML): { title, perPage, slips: [ { copy, ribbon, ... } ] } in printing order */
   function pdfModel(db, year, o) {
-    o = o || {}; const list = all(db, year, o.ids), copies = (o.copies && o.copies.length ? o.copies : ["member", "admin"]), per = Number(o.perPage) === 1 ? 1 : 4, slips = [];
+    o = o || {}; const list = all(db, year, o.ids, o.date), copies = (o.copies && o.copies.length ? o.copies : ["member", "admin"]), per = Number(o.perPage) === 1 ? 1 : 4, slips = [];
     const one = (s, cp) => ({ copy: cp, ribbon: cp === "admin" ? "ADMINISTRATION COPY" : "MEMBER COPY", heading: "Final statement - Financial Year " + s.year, name: s.name, idLine: [o.showId === false ? "" : s.memberId, s.phone].filter(Boolean).join("   "), period: D.toDisplay(s.from) + " to " + D.toDisplay(s.to),
-      opening: s.opening ? num(s.opening) : "", rows: s.rows.map((r) => [r.date, r.details, money(r.savings), money(r.loan), num(r.balance)]), summary: summaryLines(s), notes: noteLines(s), ack: ackText(s), sig: sigLabels(cp), ref: refText(s, o.showId) });
+      opening: s.opening ? num(s.opening) : "", rows: s.rows.map((r) => [r.date, r.details, money(r.savings), money(r.loan), num(r.balance)]), summary: summaryLines(s), next: nextOpening(s), notes: noteLines(s), ack: ackText(s), sig: sigLabels(cp), ref: refText(s, o.showId) });
     copies.forEach((cp) => list.forEach((s) => slips.push(one(s, cp))));
     return { title: "Final statements FY" + year, year: Number(year), perPage: per, count: list.length, slips };
   }
   const CSS = "@page{size:A4;margin:7mm}*{box-sizing:border-box}body{font:7.4pt/1.28 Arial,Helvetica,sans-serif;color:#111;margin:0}.pg{width:196mm;height:283mm;page-break-after:always;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:0}.pg.one{display:block}.pg:last-child{page-break-after:auto}" +
-    ".slip>*{flex-shrink:0}.slip{border:.4mm dashed #999;padding:3mm 3.2mm;position:relative;overflow:hidden;display:flex;flex-direction:column;gap:1.1mm}.slip.big{height:283mm;font-size:9.5pt;border:0;padding:6mm}" +
+    ".nxt{display:flex;justify-content:space-between;align-items:center;gap:2mm;margin:1mm 0;padding:1.4mm 2mm;border:.45mm solid #5b2a86;border-radius:1.2mm;background:#ede4f7;color:#3b1a5a;font-weight:700;font-size:1.12em}.nxt b{font-size:1.1em}.slip>*{flex-shrink:0}.slip{border:.4mm dashed #999;padding:3mm 3.2mm;position:relative;overflow:hidden;display:flex;flex-direction:column;gap:1.1mm}.slip.big{height:283mm;font-size:9.5pt;border:0;padding:6mm}" +
     ".rib{position:absolute;right:0;top:0;background:#5b2a86;color:#fff;font-size:6pt;letter-spacing:.4px;padding:.6mm 2mm;font-weight:700}.adm .rib{background:#7a1f44}" +
     ".hd{display:block;position:relative;min-height:9mm;padding-left:20mm;border-bottom:.35mm solid #5b2a86;padding-bottom:1mm;margin-right:24mm}.hd b,.hd span{display:block}.lg{position:absolute;top:0;width:9mm;height:9mm;background-repeat:no-repeat;background-position:center;background-size:contain;-webkit-print-color-adjust:exact;print-color-adjust:exact}.lg.sh{left:0}.lg.eg{left:10mm}.big .lg{width:14mm;height:14mm}.big .lg.eg{left:15mm}.big .hd{padding-left:31mm;min-height:14mm}" +
     (() => { const B = brand(); return (B.SHIELD ? ".lg.sh{background-image:url(" + B.SHIELD + ")}" : "") + (B.LOGO ? ".lg.eg{background-image:url(" + B.LOGO + ")}" : ""); })() +
@@ -5010,7 +5013,7 @@
     ".big .tx td{max-width:none}.big .hd b{font-size:12pt}.big .sig i{height:12mm}@media screen{body{background:#eee;padding:6mm}.pg{background:#fff;margin:0 auto 6mm;box-shadow:0 2px 10px rgba(0,0,0,.2)}.bar{position:sticky;top:0;z-index:50;background:#5b2a86;color:#fff;padding:8px 12px;margin:-6mm -6mm 6mm;display:flex;gap:10px;align-items:center}.bar button{padding:8px 14px;font-size:15px;border-radius:8px;border:0;background:#fff;color:#5b2a86;font-weight:700}}@media print{.bar{display:none}}";
   /* o: { ids: [memberIds] (default everyone), copies: ["member","admin"], perPage: 4 | 1, showId: false hides the SOB ID, toolbar } */
   function render(db, year, o) {
-    o = o || {}; const list = all(db, year, o.ids), copies = (o.copies && o.copies.length ? o.copies : ["member", "admin"]), per = Number(o.perPage) === 1 ? 1 : 4;
+    o = o || {}; const list = all(db, year, o.ids, o.date), copies = (o.copies && o.copies.length ? o.copies : ["member", "admin"]), per = Number(o.perPage) === 1 ? 1 : 4;
     const small = per === 4 ? list.filter((s) => s.rows.length + (s.opening ? 1 : 0) <= QUARTER_ROWS) : [], large = per === 4 ? list.filter((s) => !small.includes(s)) : list, pages = [];
     copies.forEach((cp) => {
       for (let i = 0; i < small.length; i += 4) pages.push('<div class="pg">' + small.slice(i, i + 4).map((s) => slipHTML(s, cp, false, o.showId)).join("") + "</div>");
@@ -5724,7 +5727,7 @@
     const rect = (pg, x, top, w, h, fill, stroke, dash) => { pg.ops.push((dash ? "[3 2] 0 d " : "") + (fill ? hex(fill) + " rg " : "") + (stroke ? hex(stroke) + " RG 0.5 w " : "") + num(x) + " " + num(PH - top - h) + " " + num(w) + " " + num(h) + " re " + (fill && stroke ? "B" : fill ? "f" : "S") + (dash ? " [] 0 d" : "")); };
     const hline = (pg, x1, x2, y, color, wd) => pg.ops.push(hex(color) + " RG " + num(wd || 0.4) + " w " + num(x1) + " " + num(PH - y) + " m " + num(x2) + " " + num(PH - y) + " l S");
     const geo = (big) => big ? { name: 12, head: 8.5, lh: 36, rh: 10.4, fs: 7.4, sum: 9.6, small: 6.8, ack: 7.6 } : { name: 8.4, head: 6.8, lh: 24, rh: 9, fs: 6.2, sum: 8.4, small: 5.9, ack: 6.4 };
-    const footH = (s, w, g) => { const nl = (s.notes || []).reduce((a, n) => a + words(n, w - 12, false, g.small).length, 0), al = words(s.ack, w - 18, false, g.ack).length; return s.summary.length * g.sum + 4 + nl * (g.small * 1.3) + (nl ? 4 : 0) + al * (g.ack * 1.3) + 10 + (g === geo(true) ? 0 : 0) + 30 + 10; };
+    const footH = (s, w, g) => { const nl = (s.notes || []).reduce((a, n) => a + words(n, w - 12, false, g.small).length, 0), al = words(s.ack, w - 18, false, g.ack).length; return s.summary.length * g.sum + 4 + (s.next ? g.sum + 10 : 0) + nl * (g.small * 1.3) + (nl ? 4 : 0) + al * (g.ack * 1.3) + 10 + (g === geo(true) ? 0 : 0) + 30 + 10; };
     const headerTo = (pg, x, top, w, s, g) => {
       rect(pg, x, top, w, 0.1, null, null); const rw = widthOf(s.ribbon, true, 5.4) + 10; rect(pg, x + w - rw, top, rw, 8.6, s.copy === "admin" ? ADM : PUR); T(pg, x + w - rw + 5, top + 6.2, s.ribbon, true, 5.4, "#ffffff");
       let mx = x + 6; if (shield) { const sw = (shield.w / shield.h) * g.lh; pg.ops.push("q " + num(sw) + " 0 0 " + num(g.lh) + " " + num(mx) + " " + num(PH - top - 5 - g.lh) + " cm /Im2 Do Q"); mx += sw + 3; }
@@ -5742,7 +5745,8 @@
     const footer = (pg, x, bottom, w, s, g) => {
       const fh = footH(s, w, g); let y = bottom - fh + 4;
       s.summary.forEach((l) => { y += g.sum; T(pg, x + w * 0.42, y - 2.2, l[0], !!l[2], g.fs + 0.2); TR(pg, x + w - 8, y - 2.2, l[1], !!l[2], g.fs + 0.2); hline(pg, x + w * 0.42, x + w - 6, y, HAIR, 0.3); });
-      y += 4; (s.notes || []).forEach((n) => words(n, w - 12, false, g.small).forEach((ln) => { y += g.small * 1.3; T(pg, x + 6, y - 1, ln, false, g.small, ADM); })); y += 4;
+      y += 4; if (s.next) { const bh = g.sum + 4; rect(pg, x + 6, y, w - 12, bh, "#ede4f7", PUR); T(pg, x + 10, y + bh / 2 + g.fs * 0.35, s.next[0], true, g.fs + 0.8, PUR); TR(pg, x + w - 10, y + bh / 2 + g.fs * 0.35, s.next[1], true, g.fs + 1, PUR); y += bh + 5; }
+      (s.notes || []).forEach((n) => words(n, w - 12, false, g.small).forEach((ln) => { y += g.small * 1.3; T(pg, x + 6, y - 1, ln, false, g.small, ADM); })); y += 4;
       const al = words(s.ack, w - 18, false, g.ack), ah = al.length * g.ack * 1.3 + 6; rect(pg, x + 6, y, w - 12, ah, null, PUR); al.forEach((ln, i) => T(pg, x + 9, y + 3 + g.ack + i * g.ack * 1.3 - 1, ln, false, g.ack)); y += ah + 18;
       const cw3 = (w - 12 - 16) / 3; (s.sig || []).forEach((lb, i) => { const sx = x + 6 + i * (cw3 + 8); hline(pg, sx, sx + cw3, y, INK, 0.5); T(pg, sx + cw3 / 2 - widthOf(clean(lb), false, g.small) / 2, y + g.small + 1.5, lb, false, g.small, GREY); });
       TR(pg, x + w - 6, bottom - 3, s.ref, false, g.small - 0.3, GREY);
@@ -7278,7 +7282,8 @@ add("Pay from savings", G.can(c, "loan.repay") && loan.status === "Active" && !l
   function finalStatements() {
     const YE = S.yearend, tb = FYM.table(st.db), closed = tb.slice().reverse().map((c) => ({ year: c.year, open: !(c.status === "Closed" || c.closedDate) })); if (!closed.length) return h("div", { class: "card", id: "final-statements" }, h("h2", { class: "sec" }, "Final statements for signing"), h("p", { class: "mute" }, "Define the financial years first (Financial Years screen). Then the statements for every year appear here."));
     const f = st.ye = Object.assign({ year: (closed.find((c) => !c.open) || closed[0]).year, who: "", copies: "both", per: "4", showId: "yes" }, st.ye || {});
-    const ye = () => ({ bytes: window.SOB.pdf.statements(YE.pdfModel(st.db, f.year, { ids: f.who ? [f.who] : null, copies: f.copies === "both" ? ["member", "admin"] : [f.copies], perPage: Number(f.per), showId: f.showId !== "no" }), { logo: S.reports.LOGO, shield: S.reports.SHIELD }), name: window.SOB.pdf.fileName("SOB Final statements FY" + f.year, today()) });
+    const planned = () => (st.so && st.so.date) || "";   // the share-out date chosen in step 1: an open year is shown as at that day
+    const ye = () => ({ bytes: window.SOB.pdf.statements(YE.pdfModel(st.db, f.year, { ids: f.who ? [f.who] : null, copies: f.copies === "both" ? ["member", "admin"] : [f.copies], perPage: Number(f.per), showId: f.showId !== "no", date: planned() }), { logo: S.reports.LOGO, shield: S.reports.SHIELD }), name: window.SOB.pdf.fileName("SOB Final statements FY" + f.year, today()) });
     const sel = (id, label, opts, val, on) => h("label", { class: "fld" }, label, h("select", { id, onchange: (e) => { on(e.target.value); } }, opts.map(([v, l]) => h("option", { value: v, selected: String(v) === String(val) }, l))));
     return h("div", { class: "card", id: "final-statements" }, h("h2", { class: "sec" }, "Final statements for signing"), h("p", { class: "mute" }, "Every transaction of the year, the subscription, the amount paid out, and a signature to acknowledge receipt. Print or save as PDF, then share on WhatsApp if you wish."),
       sel("ye-year", "Financial year", closed.map((c) => [c.year, "Financial Year " + c.year + (c.open ? " (open: preview, not final)" : "")]), f.year, (v) => { f.year = Number(v); }),
@@ -7286,8 +7291,9 @@ add("Pay from savings", G.can(c, "loan.repay") && loan.status === "Active" && !l
       sel("ye-copies", "Copies", [["both", "Member copy and Administration copy"], ["member", "Member copy only"], ["admin", "Administration copy only"]], f.copies, (v) => { f.copies = v; }),
       sel("ye-per", "Layout", [["4", "4 statements to a page"], ["1", "1 statement to a page"]], f.per, (v) => { f.per = v; }),
       sel("ye-id", "SOB ID on the statement", [["yes", "Show the SOB ID"], ["no", "Hide the SOB ID"]], f.showId, (v) => { f.showId = v; }),
+      h("p", { class: "hint", id: "ye-asof" }, planned() > today() ? "Open year: the statements are dated as at the share-out date you set in step 1 — " + D.toDisplay(planned()) + ". Loan interest and the amounts to receive are worked out to that day." : "Open year: the statements are as at today. To date them for payout day, set the share-out date in step 1 of the wizard."),
       h("div", { class: "row" }, h("button", { class: "primary", id: "ye-dl", onclick: () => Busy.run("Building the PDF…", () => new Promise((res) => setTimeout(() => { try { const b = ye(); window.SOB.pdf.save(b.bytes, b.name); toast("PDF saved to your device."); } catch (e) { try { console.error(e); } catch (x) { /* none */ } toast("Could not build the PDF: " + (e && e.message || e), true); } res(); }, 30))) }, "Download PDF"), h("button", { id: "ye-wa", onclick: () => Busy.run("Preparing the PDF…", () => new Promise((res) => setTimeout(async () => { try { const b = ye(); await sharePdf(b.bytes, b.name, "Final statements, Financial Year " + f.year + " - Sons of Bethel Savings Group"); } catch (e) { try { console.error(e); } catch (x) { /* none */ } toast("Could not share the PDF: " + (e && e.message || e), true); } res(); }, 30))) }, "Share on WhatsApp"),
-        h("button", { id: "ye-print", onclick: () => printReport({ title: "Final statements FY" + f.year, printHTML: (m) => YE.render(st.db, f.year, Object.assign({ ids: f.who ? [f.who] : null, copies: f.copies === "both" ? ["member", "admin"] : [f.copies], perPage: Number(f.per), showId: f.showId !== "no" }, { toolbar: !!m.toolbar, stamp: APP_STAMP })) }, "Financial Year " + f.year) }, "Print")));
+        h("button", { id: "ye-print", onclick: () => printReport({ title: "Final statements FY" + f.year, printHTML: (m) => YE.render(st.db, f.year, Object.assign({ ids: f.who ? [f.who] : null, copies: f.copies === "both" ? ["member", "admin"] : [f.copies], perPage: Number(f.per), showId: f.showId !== "no", date: planned() }, { toolbar: !!m.toolbar, stamp: APP_STAMP })) }, "Financial Year " + f.year) }, "Print")));
   }
   /* ---------- financial years: independent periods; only a recorded Balance Brought Forward opens a member's new year ---------- */
   function fyearsView() {
