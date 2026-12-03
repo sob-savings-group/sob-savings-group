@@ -4961,6 +4961,8 @@
     if (t.profit) out.push(["Profit share", num(t.profit)]); if (t.withdrawn) out.push(["Withdrawals", "-" + num(t.withdrawn)]); if (t.charges) out.push(["Bank charges", "-" + num(t.charges)]); if (t.subscription) out.push(["Subscription deducted", "-" + num(t.subscription)]);
     if (s.projected) { if (s.projected.subscription) out.push(["Subscription to be deducted", "-" + num(s.projected.subscription)]); out.push(["To be paid at share-out", num(s.projected.payout), true]); if (s.projected.rounding) out.push(["Under UGX 1,000, to reserve", "-" + num(s.projected.rounding)]); out.push(["Stays in the account", num(s.projected.left)]); }
     else { out.push(["Paid out at share-out", num(t.shareOut), true]); if (t.rounding) out.push(["Under UGX 1,000, to reserve", "-" + num(t.rounding)]); out.push(["Left in the account", num(s.closing)]); }
+    const nxt = "FY" + s.year + "/" + (Number(s.year) + 1), open = s.projected ? s.projected.left : s.closing;
+    out.push(["Opening savings " + nxt, num(open), true]);   // what the member starts the next financial year with
     return out;
   }
   function noteLines(s) {
