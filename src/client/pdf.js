@@ -263,8 +263,8 @@
       let mx = x + 6; if (shield) { const sw = (shield.w / shield.h) * g.lh; pg.ops.push("q " + num(sw) + " 0 0 " + num(g.lh) + " " + num(mx) + " " + num(PH - top - 5 - g.lh) + " cm /Im2 Do Q"); mx += sw + 3; }
       if (logo) { const lw = (logo.w / logo.h) * g.lh; pg.ops.push("q " + num(lw) + " 0 0 " + num(g.lh) + " " + num(mx) + " " + num(PH - top - 5 - g.lh) + " cm /Im1 Do Q"); mx += lw + 6; }
       const tw = x + w - rw - 4 - mx, gl = words("SONS OF BETHEL SAVINGS GROUP", tw, true, g.name);
-      gl.forEach((ln, i) => T(pg, mx, top + 5 + g.name + i * g.name * 1.15, ln, true, g.name, PUR)); T(pg, mx, top + 5 + g.name + gl.length * g.name * 1.15 + 1, s.heading, false, g.head, INK);
-      const ly = Math.max(top + 5 + g.lh + 4, top + 5 + g.name + gl.length * g.name * 1.15 + 1 + 5); hline(pg, x + 6, x + w - 6, ly, PUR, 0.7);
+      gl.forEach((ln, i) => T(pg, mx, top + 5 + g.name + i * g.name * 1.15, ln, true, g.name, PUR)); T(pg, mx, top + 5 + g.name + gl.length * g.name * 1.15 + 1, s.heading, false, g.head, INK); const hy = top + 5 + g.name + gl.length * g.name * 1.15 + 1; if (s.contact) T(pg, mx, hy + g.head + 1.5, s.contact, true, g.small, PUR);
+      const ly = Math.max(top + 5 + g.lh + 4, top + 5 + g.name + gl.length * g.name * 1.15 + 1 + 5 + (s.contact ? g.small + 3 : 0)); hline(pg, x + 6, x + w - 6, ly, PUR, 0.7);
       let y = ly + 5 + g.name; T(pg, x + 6, y, s.name, true, g.name, INK); const nw = widthOf(clean(s.name), true, g.name); T(pg, x + 6 + nw + 8, y, s.idLine, false, g.fs + 0.6, INK); TR(pg, x + w - 6, y, s.period, false, g.small + 0.4, GREY);
       return y + 4;
     };
