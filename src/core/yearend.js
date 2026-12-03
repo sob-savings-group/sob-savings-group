@@ -18,10 +18,12 @@
   const QUARTER_ROWS = 17;   // lines that fit in a quarter page; longer statements are printed on a page of their own
   const clip = (s, n) => { s = String(s || "").replace(/\s+/g, " ").trim(); return s.length > n ? s.slice(0, n - 1) + "…" : s; };
 
-  function slip(db, memberId, year, pvRows) {
+  /* an OPEN year is shown as at today, or as at the planned share-out date when that is still ahead (so the envelope amounts, loan interest and the signed date are those of payout day) */
+  const asOfOf = (cyc, asOf) => cyc.closedDate || (asOf && D.isISO(asOf) && asOf > D.todayISO() && D.yearOf(asOf) === cyc.year ? asOf : D.todayISO());
+  function slip(db, memberId, year, pvRows, asOf) {
     const m = (db.members || []).find((x) => x.id === memberId); if (!m) throw new Error("UNKNOWN_MEMBER: " + memberId);
     const tb = FY.table(db), cyc = tb.find((c) => c.year === Number(year)); if (!cyc) throw new Error("NOT_FOUND: financial year " + year);
-    const to = cyc.closedDate || D.todayISO(), opening = FY.openingOf(db, cyc.year, memberId);
+    const to = asOfOf(cyc, asOf), opening = FY.openingOf(db, cyc.year, memberId);
     const mine = L.activeTransactions(db).filter((t) => t.memberId === memberId && FY.yearOfEntry(db, t, tb) === cyc.year).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : (a.createdAt || "") < (b.createdAt || "") ? -1 : 1));
     let bal = opening; const tot = { saved: 0, profit: 0, withdrawn: 0, subscription: 0, charges: 0, shareOut: 0, loansTaken: 0, loansRepaid: 0, rounding: 0 };
     const rows = mine.map((t) => {
@@ -36,12 +38,12 @@
     const subPaid = L.activeTransactions(db).some((t) => t.type === "Subscription" && t.memberId === memberId && Number(t.forYear) === cyc.year);
     /* before the share-out is run there is nothing paid yet: show what WOULD be paid (clearly marked), so a preview never reads "0" */
     let projected = null; if (!(db.shareOutEvents || []).some((e) => e.year === cyc.year) && !tot.shareOut) { const CY = cycleMod(), r = pvRows ? pvRows.find((x) => x.memberId === memberId) : CY && CY.previewShareOut(db, cyc.year, to).rows.find((x) => x.memberId === memberId); if (r) projected = { payout: r.withdraw, subscription: r.subscriptionDeducted, subUnpaid: r.subscriptionUnpaid || 0, rounding: r.roundingToReserve, left: bal - r.subscriptionDeducted - r.withdraw - r.roundingToReserve }; }
-    return { memberId, name: m.name, phone: m.phone || "", year: cyc.year, projected, from: cyc.openedDate, to, closed: !!cyc.closedDate, opening, rows, closing: bal, totals: tot, loans, subscriptionPaid: subPaid, subscriptionAmount: (((db.policy || []).find((p) => p.id === "subscription-policy") || {}).amount > 0 ? Number(((db.policy || []).find((p) => p.id === "subscription-policy") || {}).amount) : 5000), shareOutDate: ((db.shareOutEvents || []).find((e) => e.year === cyc.year) || {}).date || "", guarantees: (db.guarantees || []).filter((g) => g.guarantorId === memberId && L.liveGuarantee(g) && L.guaranteeRemaining(g) > 0).map((g) => ({ loanId: g.loanId, borrower: ((db.members || []).find((x) => x.id === ((db.loans || []).find((l) => l.id === g.loanId) || {}).memberId) || {}).name || "", amount: L.guaranteeRemaining(g) })), paidOut: tot.shareOut, ref: "YE-" + cyc.year + "-" + memberId.replace(/^SOB-/, "") };
+    return { memberId, name: m.name, phone: m.phone || "", year: cyc.year, projected, from: cyc.openedDate, to, closed: !!cyc.closedDate, opening, rows, closing: bal, totals: tot, loans, subscriptionPaid: subPaid, subscriptionAmount: (((db.policy || []).find((p) => p.id === "subscription-policy") || {}).amount > 0 ? Number(((db.policy || []).find((p) => p.id === "subscription-policy") || {}).amount) : 5000), shareOutDate: projected && to > D.todayISO() ? to : ((db.shareOutEvents || []).find((e) => e.year === cyc.year) || {}).date || "", guarantees: (db.guarantees || []).filter((g) => g.guarantorId === memberId && L.liveGuarantee(g) && L.guaranteeRemaining(g) > 0).map((g) => ({ loanId: g.loanId, borrower: ((db.members || []).find((x) => x.id === ((db.loans || []).find((l) => l.id === g.loanId) || {}).memberId) || {}).name || "", amount: L.guaranteeRemaining(g) })), paidOut: tot.shareOut, ref: "YE-" + cyc.year + "-" + memberId.replace(/^SOB-/, "") };
   }
   /* every statement of a year. The share-out preview is worked out ONCE for everybody (not once per member), inside one ledger index, so 100+ members stay fast */
-  const all = (db, year, ids) => L.indexed(db, () => { const set = ids && ids.length ? new Set(ids) : null, cyc = FY.table(db).find((c) => c.year === Number(year)), CY = cycleMod(); let pv = null;
-    if (cyc && CY && !(db.shareOutEvents || []).some((e) => e.year === cyc.year)) { try { pv = CY.previewShareOut(db, cyc.year, cyc.closedDate || D.todayISO()).rows; } catch (e) { pv = null; } }
-    return (db.members || []).filter((m) => m.status !== "Inactive" && (!set || set.has(m.id))).map((m) => slip(db, m.id, year, pv || undefined)).filter((s) => s.rows.length || s.opening || s.closing); });
+  const all = (db, year, ids, asOf) => L.indexed(db, () => { const set = ids && ids.length ? new Set(ids) : null, cyc = FY.table(db).find((c) => c.year === Number(year)), CY = cycleMod(); let pv = null;
+    if (cyc && CY && !(db.shareOutEvents || []).some((e) => e.year === cyc.year)) { try { pv = CY.previewShareOut(db, cyc.year, asOfOf(cyc, asOf)).rows; } catch (e) { pv = null; } }
+    return (db.members || []).filter((m) => m.status !== "Inactive" && (!set || set.has(m.id))).map((m) => slip(db, m.id, year, pv || undefined, asOf)).filter((s) => s.rows.length || s.opening || s.closing); });
 
   /* ---------- the printed page ---------- */
   /* the words of a statement, as plain data: the printed page and the downloaded PDF are both made from these, so they always say the same thing */
@@ -81,7 +83,7 @@
   }
   /* the same statements as plain data for the PDF file (no HTML): { title, perPage, slips: [ { copy, ribbon, ... } ] } in printing order */
   function pdfModel(db, year, o) {
-    o = o || {}; const list = all(db, year, o.ids), copies = (o.copies && o.copies.length ? o.copies : ["member", "admin"]), per = Number(o.perPage) === 1 ? 1 : 4, slips = [];
+    o = o || {}; const list = all(db, year, o.ids, o.date), copies = (o.copies && o.copies.length ? o.copies : ["member", "admin"]), per = Number(o.perPage) === 1 ? 1 : 4, slips = [];
     const one = (s, cp) => ({ copy: cp, ribbon: cp === "admin" ? "ADMINISTRATION COPY" : "MEMBER COPY", heading: "Final statement - Financial Year " + s.year, name: s.name, idLine: [o.showId === false ? "" : s.memberId, s.phone].filter(Boolean).join("   "), period: D.toDisplay(s.from) + " to " + D.toDisplay(s.to),
       opening: s.opening ? num(s.opening) : "", rows: s.rows.map((r) => [r.date, r.details, money(r.savings), money(r.loan), num(r.balance)]), summary: summaryLines(s), next: nextOpening(s), notes: noteLines(s), ack: ackText(s), sig: sigLabels(cp), ref: refText(s, o.showId) });
     copies.forEach((cp) => list.forEach((s) => slips.push(one(s, cp))));
@@ -100,7 +102,7 @@
     ".big .tx td{max-width:none}.big .hd b{font-size:12pt}.big .sig i{height:12mm}@media screen{body{background:#eee;padding:6mm}.pg{background:#fff;margin:0 auto 6mm;box-shadow:0 2px 10px rgba(0,0,0,.2)}.bar{position:sticky;top:0;z-index:50;background:#5b2a86;color:#fff;padding:8px 12px;margin:-6mm -6mm 6mm;display:flex;gap:10px;align-items:center}.bar button{padding:8px 14px;font-size:15px;border-radius:8px;border:0;background:#fff;color:#5b2a86;font-weight:700}}@media print{.bar{display:none}}";
   /* o: { ids: [memberIds] (default everyone), copies: ["member","admin"], perPage: 4 | 1, showId: false hides the SOB ID, toolbar } */
   function render(db, year, o) {
-    o = o || {}; const list = all(db, year, o.ids), copies = (o.copies && o.copies.length ? o.copies : ["member", "admin"]), per = Number(o.perPage) === 1 ? 1 : 4;
+    o = o || {}; const list = all(db, year, o.ids, o.date), copies = (o.copies && o.copies.length ? o.copies : ["member", "admin"]), per = Number(o.perPage) === 1 ? 1 : 4;
     const small = per === 4 ? list.filter((s) => s.rows.length + (s.opening ? 1 : 0) <= QUARTER_ROWS) : [], large = per === 4 ? list.filter((s) => !small.includes(s)) : list, pages = [];
     copies.forEach((cp) => {
       for (let i = 0; i < small.length; i += 4) pages.push('<div class="pg">' + small.slice(i, i + 4).map((s) => slipHTML(s, cp, false, o.showId)).join("") + "</div>");
