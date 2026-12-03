@@ -4986,7 +4986,7 @@
       '<div class="hd"><i class="lg sh"></i><i class="lg eg"></i><b>SONS OF BETHEL SAVINGS GROUP</b><span>Final statement - Financial Year ' + s.year + "</span></div>" +
       '<div class="who"><b>' + esc(s.name) + "</b> &nbsp; " + (showId === false ? "" : esc(s.memberId)) + (s.phone ? " &nbsp; " + esc(s.phone) : "") + '<span class="per">' + esc(D.toDisplay(s.from)) + " to " + esc(D.toDisplay(s.to)) + "</span></div>" +
       '<table class="tx"><thead><tr><th>Date</th><th>Details</th><th class="n">Savings</th><th class="n">Loan</th><th class="n">Balance</th></tr></thead><tbody>' + (s.opening ? '<tr><td></td><td>Brought forward</td><td></td><td></td><td class="n">' + num(s.opening) + "</td></tr>" : "") + (rows || '<tr><td colspan="5">No entries in this year.</td></tr>') + "</tbody></table>" +
-      '<table class="sm">' + sum + "</table>" + '<div class="nxt"><span>' + esc(nextOpening(s, copy)[0]) + "</span>" + (copy === "admin" ? '<b class="fill">UGX</b>' : "<b>" + esc(nextOpening(s, copy)[1]) + "</b>") + "</div>" + notes +
+      '<table class="sm">' + sum + "</table>" + '<div class="nxt"><span>' + esc(nextOpening(s, copy)[0]) + "</span>" + '<b class="fill"><i>UGX</i><u>' + esc(String(nextOpening(s, copy)[1]).replace(/^UGX\s*/, "")) + "</u></b>" + "</div>" + notes +
       '<div class="ack">' + esc(ackText(s)).replace(/UGX [\d,]+/, (m) => "<b>" + m + "</b>") + "</div>" +
       '<div class="sig"><div><i></i>' + sl[0] + "</div><div><i></i>" + sl[1] + "</div><div><i></i>" + sl[2] + "</div></div>" +
       '<div class="ref">' + esc(refText(s, showId)) + "</div></section>";
@@ -5000,14 +5000,14 @@
     return { title: "Final statements FY" + year, year: Number(year), perPage: per, count: list.length, slips };
   }
   const CSS = "@page{size:A4;margin:7mm}*{box-sizing:border-box}body{font:7.4pt/1.28 Arial,Helvetica,sans-serif;color:#111;margin:0}.pg{width:196mm;height:283mm;page-break-after:always;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:0}.pg.one{display:block}.pg:last-child{page-break-after:auto}" +
-    ".nxt{display:flex;justify-content:space-between;align-items:center;gap:2mm;margin:1mm 0;padding:1.4mm 2mm;border:.45mm solid #5b2a86;border-radius:1.2mm;background:#ede4f7;color:#3b1a5a;font-weight:700;font-size:1.12em}.nxt b{font-size:1.1em}.nxt b.fill{flex:1;max-width:55%;border-bottom:.3mm solid #3b1a5a;background:#fff;height:5.5mm;padding:0 1mm;font-weight:400;font-size:.9em;color:#777}.slip>*{flex-shrink:0}.slip{border:.4mm dashed #999;padding:3mm 3.2mm;position:relative;overflow:hidden;display:flex;flex-direction:column;gap:1.1mm}.slip.big{height:283mm;font-size:9.5pt;border:0;padding:6mm}" +
+    ".nxt{display:flex;justify-content:space-between;align-items:center;gap:2mm;margin:1mm 0;padding:1.4mm 2mm;border:.45mm solid #5b2a86;border-radius:1.2mm;background:#ede4f7;color:#3b1a5a;font-weight:700;font-size:1.12em}.nxt b{font-size:1.1em}.nxt b.fill{display:flex;justify-content:space-between;align-items:center;flex:1;max-width:48%;border:.3mm solid #5b2a86;background:#fff;height:5.5mm;padding:0 1.2mm;font-size:.95em}.nxt b.fill i{font-style:normal;color:#5b2a86}.nxt b.fill u{text-decoration:none;color:#111}.slip>*{flex-shrink:0}.slip{border:.4mm dashed #999;padding:3mm 3.2mm;position:relative;overflow:hidden;display:flex;flex-direction:column;gap:1.1mm}.slip.big{height:283mm;font-size:9.5pt;border:0;padding:6mm}" +
     ".rib{position:absolute;right:0;top:0;background:#5b2a86;color:#fff;font-size:6pt;letter-spacing:.4px;padding:.6mm 2mm;font-weight:700}.adm .rib{background:#7a1f44}" +
     ".hd{display:block;position:relative;min-height:9mm;padding-left:20mm;border-bottom:.35mm solid #5b2a86;padding-bottom:1mm;margin-right:24mm}.hd b,.hd span{display:block}.lg{position:absolute;top:0;width:9mm;height:9mm;background-repeat:no-repeat;background-position:center;background-size:contain;-webkit-print-color-adjust:exact;print-color-adjust:exact}.lg.sh{left:0}.lg.eg{left:10mm}.big .lg{width:14mm;height:14mm}.big .lg.eg{left:15mm}.big .hd{padding-left:31mm;min-height:14mm}" +
     (() => { const B = brand(); return (B.SHIELD ? ".lg.sh{background-image:url(" + B.SHIELD + ")}" : "") + (B.LOGO ? ".lg.eg{background-image:url(" + B.LOGO + ")}" : ""); })() +
     ".hd{}.hd b{font-size:8.4pt;color:#5b2a86}.hd span{font-size:7pt}" +
     ".who{display:flex;flex-wrap:wrap;gap:0 3mm;align-items:baseline;font-size:8pt}.per{margin-left:auto;font-size:6.6pt;color:#444}" +
     "table{border-collapse:collapse;width:100%}.tx th{background:#f1e9f8;text-align:left;font-size:6.6pt;border-bottom:.2mm solid #999}.tx td,.tx th{padding:.2mm .8mm}.tx td{border-bottom:.1mm solid #ddd;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:34mm}.tx td:nth-child(2){max-width:38mm}.n{text-align:right}.neg{color:#a01f30}" +
-    ".sm{width:62%;margin-left:auto;font-size:7pt}.sm td{padding:.1mm .8mm;border-bottom:.1mm solid #eee}.note{font-size:6.6pt;color:#7a1f44}.ack{font-size:7pt;border:.2mm solid #5b2a86;padding:1mm 1.6mm;margin-top:auto}" +
+    ".sm{width:62%;margin-left:auto;font-size:7pt}.sm td{padding:.1mm .8mm;border-bottom:.1mm solid #eee}.note{font-size:6.6pt;color:#7a1f44}.ack{font-size:7pt;border:.2mm solid #5b2a86;padding:1mm 1.6mm;margin-top:2mm}" +
     ".sig{display:flex;gap:3mm;margin-top:3.6mm}.sig div{flex:1;font-size:6.2pt;color:#444;text-align:center}.sig i{display:block;border-bottom:.25mm solid #111;height:5.5mm}.ref{font-size:5.6pt;color:#777;text-align:right}" +
     ".big .tx td{max-width:none}.big .hd b{font-size:12pt}.big .sig i{height:12mm}@media screen{body{background:#eee;padding:6mm}.pg{background:#fff;margin:0 auto 6mm;box-shadow:0 2px 10px rgba(0,0,0,.2)}.bar{position:sticky;top:0;z-index:50;background:#5b2a86;color:#fff;padding:8px 12px;margin:-6mm -6mm 6mm;display:flex;gap:10px;align-items:center}.bar button{padding:8px 14px;font-size:15px;border-radius:8px;border:0;background:#fff;color:#5b2a86;font-weight:700}}@media print{.bar{display:none}}";
   /* o: { ids: [memberIds] (default everyone), copies: ["member","admin"], perPage: 4 | 1, showId: false hides the SOB ID, toolbar } */
@@ -5744,8 +5744,7 @@
     const footer = (pg, x, bottom, w, s, g, from) => {
       const fh = footH(s, w, g), base = bottom - fh + 4, sumH = s.summary.length * g.sum + 4 + (s.next ? g.sum + 9 : 0); let ys = from != null ? Math.min(Math.max(from, 0), base) : base, y = ys;   // the summary sits right under the last entry; the acknowledgement and signatures stay at the foot
       s.summary.forEach((l) => { y += g.sum; T(pg, x + w * 0.42, y - 2.2, l[0], !!l[2], g.fs + 0.2); TR(pg, x + w - 8, y - 2.2, l[1], !!l[2], g.fs + 0.2); hline(pg, x + w * 0.42, x + w - 6, y, HAIR, 0.3); });
-      y += 4; if (s.next) { const bh = g.sum + 4, ty = y + bh / 2 + g.fs * 0.35; rect(pg, x + 6, y, w - 12, bh, "#ede4f7", PUR); T(pg, x + 10, ty, s.next[0], true, g.fs + 0.8, PUR); if (s.next[1]) TR(pg, x + w - 10, ty, s.next[1], true, g.fs + 1, PUR); else { const fx = x + w * 0.62; T(pg, fx - widthOf("UGX", true, g.fs + 0.6) - 3, ty, "UGX", true, g.fs + 0.6, PUR); rect(pg, fx, y + 2, x + w - 10 - fx, bh - 4, "#ffffff", PUR); } y += bh + 5; }
-      y = base + sumH; 
+      y += 4; if (s.next) { const bh = g.sum + 4, ty = y + bh / 2 + g.fs * 0.35, fx = x + w * 0.58, fw = x + w - 10 - fx, val = String(s.next[1] || "").replace(/^UGX\s*/, ""); rect(pg, x + 6, y, w - 12, bh, "#ede4f7", PUR); T(pg, x + 10, ty, s.next[0], true, g.fs + 0.8, PUR); T(pg, fx - widthOf("UGX", true, g.fs + 0.6) - 3, ty, "UGX", true, g.fs + 0.6, PUR); rect(pg, fx, y + 2, fw, bh - 4, "#ffffff", PUR); if (val) TR(pg, fx + fw - 4, ty, val, true, g.fs + 1, PUR); y += bh + 5; }
       (s.notes || []).forEach((n) => words(n, w - 12, false, g.small).forEach((ln) => { y += g.small * 1.3; T(pg, x + 6, y - 1, ln, false, g.small, ADM); })); y += 4;
       const al = words(s.ack, w - 18, false, g.ack), ah = al.length * g.ack * 1.3 + 6; rect(pg, x + 6, y, w - 12, ah, null, PUR); al.forEach((ln, i) => T(pg, x + 9, y + 3 + g.ack + i * g.ack * 1.3 - 1, ln, false, g.ack)); y += ah + 18;
       const cw3 = (w - 12 - 16) / 3; (s.sig || []).forEach((lb, i) => { const sx = x + 6 + i * (cw3 + 8); hline(pg, sx, sx + cw3, y, INK, 0.5); T(pg, sx + cw3 / 2 - widthOf(clean(lb), false, g.small) / 2, y + g.small + 1.5, lb, false, g.small, GREY); });
@@ -5969,7 +5968,7 @@
         inputs[f.name] = el0; return h("div", null, h("label", null, f.label), sel, txt);
       }
       if (f.type === "member") {   // search icon + type an ID, name or phone to narrow the list; tap the list to choose
-        const all = f.members || [], q = h("input", { type: "search", class: "msearch-in", placeholder: "Search by ID or name", autocomplete: "off", "aria-label": "Search member by ID or name" }), sel = h("select", { name: f.name, size: "1" });
+        const all = f.members || [], q = h("input", { type: "search", class: "msearch-in", placeholder: "Search by ID or name", autocomplete: "off", "aria-label": "Search member by ID or name" }), sel = h("select", { name: f.name, size: "1", "data-msearch": "1" });
         const fill = () => { const t = q.value.trim().toLowerCase(), keep = sel.value, hit = all.filter((m) => !t || (m.id + " " + m.name + " " + (m.phone || "")).toLowerCase().includes(t));
           sel.replaceChildren(...[h("option", { value: "" }, hit.length ? "Choose member (" + hit.length + ")" : "No member matches")].concat(hit.map((m) => h("option", { value: m.id }, m.id + " — " + m.name))));
           if (hit.some((m) => m.id === keep)) sel.value = keep; else if (t && hit.length === 1) sel.value = hit[0].id; sel.dispatchEvent(new Event("change", { bubbles: true })); };
@@ -7889,6 +7888,23 @@ add("Pay from savings", G.can(c, "loan.repay") && loan.status === "Active" && !l
   /* lets the app open from the phone even with no internet (the shell only; balances still need a connection) */
   try { if ("serviceWorker" in navigator && /^https:/.test(location.protocol)) navigator.serviceWorker.register("sw.js").catch(() => {}); } catch (e) { /* not available */ }
   /* A tab left open for hours keeps the version it started with (even after an update is published). Look for a newer one now and then, and offer the update with one tap. */
+  /* SEARCH ON EVERY MEMBER LIST: any drop-down of members (its options are SOB IDs) gets a search box with the icon, wherever it appears now or later. Type an ID, a name or a phone number; a single match is chosen for you. */
+  (function memberSearch() {
+    const isMember = (sel) => { const o = Array.prototype.slice.call(sel.options).filter((x) => x.value); return o.length >= 3 && o.filter((x) => /^SOB-\d{3}$/.test(x.value)).length >= o.length * 0.8; };
+    const upgrade = (sel) => {
+      if (sel.dataset.msearch || sel.multiple || !isMember(sel)) return; sel.dataset.msearch = "1";
+      const all = Array.prototype.slice.call(sel.options).map((o) => ({ v: o.value, t: o.textContent, d: o.disabled })), blank = all.find((x) => !x.v);
+      const phones = {}; ((st.db && st.db.members) || []).forEach((m) => { phones[m.id] = (m.phone || "") + " " + (m.name || ""); });
+      const q = h("input", { type: "search", class: "msearch-in", placeholder: "Search by ID or name", autocomplete: "off", "aria-label": "Search members by ID or name" });
+      const box = h("div", { class: "msearch-box" }, Icon("search", 18), q); sel.parentNode.insertBefore(box, sel);
+      q.addEventListener("input", () => { const t = q.value.trim().toLowerCase(), keep = sel.value, hit = all.filter((x) => x.v && (!t || (x.v + " " + x.t + " " + (phones[x.v] || "")).toLowerCase().includes(t)));
+        sel.replaceChildren.apply(sel, (blank ? [h("option", { value: "" }, t && !hit.length ? "No member matches" : blank.t)] : []).concat(hit.map((x) => h("option", { value: x.v }, x.t))));
+        if (hit.some((x) => x.v === keep)) sel.value = keep; else if (t && hit.length === 1) sel.value = hit[0].v; else if (blank) sel.value = "";
+        if (sel.value !== keep) sel.dispatchEvent(new Event("change", { bubbles: true })); });
+    };
+    const sweep = (root) => { (root.querySelectorAll ? root.querySelectorAll("select") : []).forEach(upgrade); if (root.tagName === "SELECT") upgrade(root); };
+    new MutationObserver((ms) => ms.forEach((m) => m.addedNodes.forEach((n) => { if (n.nodeType === 1) sweep(n); }))).observe(document.body, { childList: true, subtree: true }); sweep(document.body);
+  })();
   (function updateWatch() {
     const cur = ((Array.from(document.scripts).map((x) => x.src).find((u) => /app\.bundle\.js\?v=/.test(u)) || "").split("?v=")[1] || ""); if (!cur) return;
     let shown = false;
