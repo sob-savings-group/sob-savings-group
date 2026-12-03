@@ -12,7 +12,8 @@
   /* the official shield and eagle logo, as on every other report (looked up when printing, so load order never matters) */
   const brand = () => { try { return (typeof module === "object" && module.exports ? require("./reports.js") : (self.SOB || {}).reports) || {}; } catch (e) { return {}; } };
   const cycleMod = () => { try { return (typeof module === "object" && module.exports ? require("./cycle.js") : (self.SOB || {}).cycle) || null; } catch (e) { return null; } };
-  const contacts = () => { try { return brand().officerContacts ? brand().officerContacts() : "Chairperson 0706 496 404  |  Treasurer 0755 924 822"; } catch (e) { return "Chairperson 0706 496 404  |  Treasurer 0755 924 822"; } };
+  /* the officers named on every statement header (the same numbers as the report footer) */
+  const contacts = () => "Chairperson 0706 496 404  |  Treasurer 0755 924 822";
   const num = (n) => Math.round(Number(n) || 0).toLocaleString("en-US");
   const esc = (v) => String(v == null ? "" : v).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const LABEL = { Savings: "Savings deposit", Withdraw: "Withdrawal", Profit: "Profit share", "Loan Disbursement": "Loan paid out", "Loan Repayment": "Loan repayment", Subscription: "Annual subscription", "Share-Out": "Share-out paid", "Bank Charge": "Bank charge", Penalty: "Penalty", Interest: "Loan interest", "Savings Offset": "Savings used for a loan", "Reserve Rounding": "Under UGX 1,000 to reserve" };

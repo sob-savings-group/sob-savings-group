@@ -180,6 +180,5 @@
     const rows = (db.discrepancies || []).map((d) => ({ kind: d.kind, subject: d.subject, summary: d.summary, status: d.status, decision: d.decision || "", reason: d.resolutionReason || "", evidence: d.evidence || "" }));
     return R("Reconciliation register", ["kind", "subject", "summary", "status", "decision", "reason", "evidence"], rows, { open: rows.filter((r) => r.status === "Open").length, resolved: rows.filter((r) => r.status === "Resolved").length });
   }
-  const officerContacts = () => OFFICERS.filter((o) => /^(Chairperson|Treasurer)$/.test(o[1])).map((o) => o[1] + " " + o[2]).join("  |  ");   // printed in the header of every statement
-  return { officerContacts, guaranteeStatement, loanStatement, securities, interestReceivable, approvals, airtime, notificationLog, reconciliationRegister, memberStatement, savings, loans, repayments, guarantors, subscriptions, incomeExpenses, shareOut, quarterlyDistribution, repaymentAllocation, annualSummary, toCSV, toPrintHTML, brandedPage, memberStatementPrint, loanMemberStatement, OFFICERS, GROUP, LOGO, SHIELD };
+  return { guaranteeStatement, loanStatement, securities, interestReceivable, approvals, airtime, notificationLog, reconciliationRegister, memberStatement, savings, loans, repayments, guarantors, subscriptions, incomeExpenses, shareOut, quarterlyDistribution, repaymentAllocation, annualSummary, toCSV, toPrintHTML, brandedPage, memberStatementPrint, loanMemberStatement, OFFICERS, GROUP, LOGO, SHIELD };
 });
