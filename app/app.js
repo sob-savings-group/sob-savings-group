@@ -1084,13 +1084,14 @@ add("Pay from savings", G.can(c, "loan.repay") && loan.status === "Active" && !l
   const AUD_PER = [["all", "All time"], ["today", "Today"], ["yesterday", "Yesterday"], ["week", "This week"], ["month", "This month"]];
   let audSt = { kind: "all", per: "all" };
   function registeredPanel() {
-    if (!(st.db.users || []).length && st.user.role !== "Admin") return null;
-    const us = (st.db.users || []).filter((u) => u.memberId), by = {}; us.forEach((u) => { by[u.memberId] = u; });
+    const ss = st.db.signinStatus || (st.db.users || []).filter((u) => u.memberId).map((u) => ({ memberId: u.memberId, set: !u.mustChangePin }));
+    if (!ss.length && !G.can(ctx(), "audit.view")) return null;
+    const by = {}; ss.forEach((u) => { by[u.memberId] = { mustChangePin: !u.set }; });
     const act = st.db.members.filter((m) => m.status !== "Inactive"), set = act.filter((m) => by[m.id] && !by[m.id].mustChangePin), wait = act.filter((m) => by[m.id] && by[m.id].mustChangePin), none = act.filter((m) => !by[m.id]);
     const lastIn = {}; (st.db.auditLog || []).forEach((a) => { if (a.entityType === "Sign-in" && a.action === "Signed in") lastIn[a.entityId] = a.date; });
-    const list = (arr, label) => arr.length ? h("details", { class: "aud-reg" }, h("summary", null, label + " (" + arr.length + ")"), h("div", { class: "mute", style: "font-size:13px;line-height:1.7" }, arr.map((m) => h("div", null, m.id + " — " + m.name + (lastIn[m.id] ? " · last in " + D.toDisplay(lastIn[m.id]) : ""))))) : null;
+    const list = (arr, label, open) => arr.length ? h("details", Object.assign({ class: "aud-reg" }, open ? { open: "" } : {}), h("summary", null, label + " (" + arr.length + ")"), h("div", { class: "mute", style: "font-size:13px;line-height:1.7" }, arr.map((m) => h("div", null, m.id + " — " + m.name + (lastIn[m.id] ? " · last in " + D.toDisplay(lastIn[m.id]) : ""))))) : null;
     return h("div", { class: "card", id: "reg-panel" }, h("h2", { class: "sec" }, "Who has registered"), h("p", null, h("b", null, set.length + " of " + act.length), " members have set their password."),
-      Progress(pct(set.length, act.length), "c-avail", "Registered members"), list(wait, "Not yet set up (have a sign-in, no password chosen)"), list(none, "No sign-in created yet (Admin: Sign-ins → make sign-ins)"), list(set, "Registered"));
+      Progress(pct(set.length, act.length), "c-avail", "Registered members"), list(set, "Registered", true), list(wait, "Not yet set up (have a sign-in, no password chosen)"), list(none, "No sign-in created yet (Admin: Sign-ins → make sign-ins)"));
   }
   function audit() {
     const all = (st.db.auditLog || []).slice().reverse(), TODAY = today();

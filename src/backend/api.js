@@ -24,6 +24,7 @@
     if (user.role !== "Member") {   // Super Admin, Chairperson, Treasurer, Committee: staff see the ledger (never credentials); only Admin sees users/outbox
       const full = Object.assign({}, base, db, { users: user.role === "Admin" ? (db.users || []).map(A.publicUser) : [] });
       if (user.role !== "Admin") { full.outbox = []; full.reminders = []; }   // loan-reminder history (message texts, follow-ups) is for the Super Admin only
+      full.signinStatus = G.can({ role: user.role }, "audit.view") ? (db.users || []).filter((u) => u.memberId).map((u) => ({ memberId: u.memberId, set: !(u.mustChange === true || u.mustChange === "true") })) : [];   // who has chosen a password (no credentials)
       full.outboxSummary = user.role === "Admin" ? N.summary(db) : null;
       if (user.role !== "Admin") full.auditLog = G.can({ role: user.role }, "audit.view") ? db.auditLog : [];
       return full;   // KPIs are NOT precomputed here: the app derives every figure for the chosen date/period from this ledger (core/kpis), so there is one calculation

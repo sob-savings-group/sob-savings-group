@@ -8,7 +8,7 @@ const sent = [];
 const db0 = { members: [], transactions: [], loans: [], auditLog: [], guarantees: [], policy: [], yearCycles: [], approvalRequests: [], reminders: [], schemaVersion: 2, seq: 0 };
 const ctxA = G.makeCtx({ id: "ADMIN", name: "Admin", role: "Admin" }, { today: D.todayISO(), now: new Date().toISOString() });
 const M1 = G.addMember(db0, ctxA, { name: "Grace Alpha", regDate: "2025-01-02", phone: "0772111001" });
-S.writeCollection(env.ss, "users", [A.makeUser(env, { id: "ADMIN", role: "Admin", pin: "admin-pin-1" }), A.makeUser(env, { id: M1.id, role: "Member", memberId: M1.id, name: M1.name, pin: "temp-pass-1", mustChange: true })]);
+S.writeCollection(env.ss, "users", [A.makeUser(env, { id: "ADMIN", role: "Admin", pin: "admin-pin-1" }), A.makeUser(env, { id: "CHAIR", role: "Chairperson", pin: "chair-pin-1" }), A.makeUser(env, { id: M1.id, role: "Member", memberId: M1.id, name: M1.name, pin: "temp-pass-1", mustChange: true })]);
 const adminTok = API.handle(env, { action: "login", id: "ADMIN", pin: "admin-pin-1" }).token; API.handle(env, { action: "importSnapshot", token: adminTok, db: db0 }); API.handle(env, { action: "login", id: "ADMIN", pin: "admin-pin-1" });
 const log = () => S.readCollection(env.ss, "auditLog").filter((a) => a.entityType === "Sign-in");
 let n = 0; const t = (name, f) => { f(); n++; console.log("  ok  " + name); };
@@ -18,5 +18,6 @@ t("asking for a code is recorded, the code itself is not", () => { const r = API
 t("a wrong code is recorded", () => { const r = API.handle(env, { action: "otpVerify", id: M1.id, code: "000000", password: "my-new-pass-1" }); assert.ok(!r.ok); assert.ok(log().some((a) => a.action === "Wrong or expired code")); });
 t("setting the password is recorded as registered, and the member can then sign in", () => { const r = API.handle(env, { action: "otpVerify", id: M1.id, code: sent.code, password: "my-new-pass-1" }); assert.ok(r.ok, JSON.stringify(r)); assert.ok(log().some((a) => /Password set/.test(a.action) && a.entityId === M1.id)); assert.ok(API.handle(env, { action: "login", id: M1.id, pin: "my-new-pass-1" }).ok); assert.ok(!JSON.stringify(log()).includes("my-new-pass-1")); });
 t("if the log cannot be written the sign-in still works", () => { const keep = env.lock.waitLock; env.lock.waitLock = () => { throw new Error("busy"); }; try { assert.ok(API.handle(env, { action: "login", id: "ADMIN", pin: "admin-pin-1" }).ok); } finally { env.lock.waitLock = keep; } });
+t("the Chairperson can see who has registered, without any credentials", () => { const tk = API.handle(env, { action: "login", id: "CHAIR", pin: "chair-pin-1" }).token, v = API.handle(env, { action: "getLedger", token: tk }).db; const row = v.signinStatus.find((x) => x.memberId === M1.id); assert.ok(row && row.set === true); assert.ok(!JSON.stringify(v.signinStatus).match(/pinHash|salt|pin"/)); assert.deepStrictEqual(v.users, []); });
 t("the existing ledger is untouched by the sign-in rows", () => { const all = S.readAll(env.ss); assert.strictEqual(all.members.length, 1); assert.ok(all.auditLog.length > 0); });
 console.log(n + " sign-in audit tests passed");
