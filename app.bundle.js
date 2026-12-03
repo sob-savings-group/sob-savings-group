@@ -4966,13 +4966,12 @@
     return out;
   }
   /* what the member starts the next financial year with: its own coloured box on every statement (mandatory) */
-  function nextOpening(s) { return ["Opening savings FY" + s.year + "/" + (Number(s.year) + 1), "UGX " + num(s.projected ? s.projected.left : s.closing)]; }
+  function nextOpening(s, copy) { return ["Opening savings FY" + s.year + "/" + (Number(s.year) + 1), copy === "admin" ? "" : "UGX " + num(s.projected ? s.projected.left : s.closing)]; }   // the Administration copy leaves it EMPTY: the member writes their own figure when returning it
   function noteLines(s) {
     const out = [];
     if (s.loans.length) out.push(["owes", "Loan still owed after the share-out: " + s.loans.map((l) => l.id + " UGX " + num(l.owed)).join("; ") + ". It stays payable."]);
     if (s.guarantees.length) out.push(["guar", "Guarantor: your savings of UGX " + num(s.guarantees.reduce((a, g) => a + g.amount, 0)) + " stay in the account for " + s.guarantees.map((g) => g.loanId + (g.borrower ? " (" + g.borrower + ")" : "") + " UGX " + num(g.amount)).join("; ") + " until repayments release them."]);
-    if (s.projected && s.projected.subscription > 0 && !s.projected.subUnpaid) out.push(["subok", "The annual subscription (UGX " + num(s.projected.subscription) + ") for " + s.year + " is already taken off the share-out above. This is your final amount."]);
-    else if (!s.subscriptionPaid) out.push(["unpaid", "The annual subscription (UGX " + num(s.subscriptionAmount) + ") for " + s.year + " is not yet fully paid."]);
+    if (!s.subscriptionPaid && !(s.projected && s.projected.subscription > 0 && !s.projected.subUnpaid)) out.push(["unpaid", "The annual subscription (UGX " + num(s.subscriptionAmount) + ") for " + s.year + " is not yet fully paid."]);
     return out.map((x) => x[1]);
   }
   const ackText = (s) => "I acknowledge that I have received UGX " + num(s.projected ? s.projected.payout : s.paidOut) + " as my share-out" + (s.shareOutDate ? " of " + D.toDisplay(s.shareOutDate) : "") + " for Financial Year " + s.year + ", and that the entries above are correct.";
@@ -4987,7 +4986,7 @@
       '<div class="hd"><i class="lg sh"></i><i class="lg eg"></i><b>SONS OF BETHEL SAVINGS GROUP</b><span>Final statement - Financial Year ' + s.year + "</span></div>" +
       '<div class="who"><b>' + esc(s.name) + "</b> &nbsp; " + (showId === false ? "" : esc(s.memberId)) + (s.phone ? " &nbsp; " + esc(s.phone) : "") + '<span class="per">' + esc(D.toDisplay(s.from)) + " to " + esc(D.toDisplay(s.to)) + "</span></div>" +
       '<table class="tx"><thead><tr><th>Date</th><th>Details</th><th class="n">Savings</th><th class="n">Loan</th><th class="n">Balance</th></tr></thead><tbody>' + (s.opening ? '<tr><td></td><td>Brought forward</td><td></td><td></td><td class="n">' + num(s.opening) + "</td></tr>" : "") + (rows || '<tr><td colspan="5">No entries in this year.</td></tr>') + "</tbody></table>" +
-      '<table class="sm">' + sum + "</table>" + '<div class="nxt"><span>' + esc(nextOpening(s)[0]) + "</span><b>" + esc(nextOpening(s)[1]) + "</b></div>" + notes +
+      '<table class="sm">' + sum + "</table>" + '<div class="nxt"><span>' + esc(nextOpening(s, copy)[0]) + "</span>" + (copy === "admin" ? '<b class="fill">UGX</b>' : "<b>" + esc(nextOpening(s, copy)[1]) + "</b>") + "</div>" + notes +
       '<div class="ack">' + esc(ackText(s)).replace(/UGX [\d,]+/, (m) => "<b>" + m + "</b>") + "</div>" +
       '<div class="sig"><div><i></i>' + sl[0] + "</div><div><i></i>" + sl[1] + "</div><div><i></i>" + sl[2] + "</div></div>" +
       '<div class="ref">' + esc(refText(s, showId)) + "</div></section>";
@@ -4996,12 +4995,12 @@
   function pdfModel(db, year, o) {
     o = o || {}; const list = all(db, year, o.ids, o.date), copies = (o.copies && o.copies.length ? o.copies : ["member", "admin"]), per = Number(o.perPage) === 1 ? 1 : 4, slips = [];
     const one = (s, cp) => ({ copy: cp, ribbon: cp === "admin" ? "ADMINISTRATION COPY" : "MEMBER COPY", heading: "Final statement - Financial Year " + s.year, name: s.name, idLine: [o.showId === false ? "" : s.memberId, s.phone].filter(Boolean).join("   "), period: D.toDisplay(s.from) + " to " + D.toDisplay(s.to),
-      opening: s.opening ? num(s.opening) : "", rows: s.rows.map((r) => [r.date, r.details, money(r.savings), money(r.loan), num(r.balance)]), summary: summaryLines(s), next: nextOpening(s), notes: noteLines(s), ack: ackText(s), sig: sigLabels(cp), ref: refText(s, o.showId) });
+      opening: s.opening ? num(s.opening) : "", rows: s.rows.map((r) => [r.date, r.details, money(r.savings), money(r.loan), num(r.balance)]), summary: summaryLines(s), next: nextOpening(s, cp), notes: noteLines(s), ack: ackText(s), sig: sigLabels(cp), ref: refText(s, o.showId) });
     copies.forEach((cp) => list.forEach((s) => slips.push(one(s, cp))));
     return { title: "Final statements FY" + year, year: Number(year), perPage: per, count: list.length, slips };
   }
   const CSS = "@page{size:A4;margin:7mm}*{box-sizing:border-box}body{font:7.4pt/1.28 Arial,Helvetica,sans-serif;color:#111;margin:0}.pg{width:196mm;height:283mm;page-break-after:always;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:0}.pg.one{display:block}.pg:last-child{page-break-after:auto}" +
-    ".nxt{display:flex;justify-content:space-between;align-items:center;gap:2mm;margin:1mm 0;padding:1.4mm 2mm;border:.45mm solid #5b2a86;border-radius:1.2mm;background:#ede4f7;color:#3b1a5a;font-weight:700;font-size:1.12em}.nxt b{font-size:1.1em}.slip>*{flex-shrink:0}.slip{border:.4mm dashed #999;padding:3mm 3.2mm;position:relative;overflow:hidden;display:flex;flex-direction:column;gap:1.1mm}.slip.big{height:283mm;font-size:9.5pt;border:0;padding:6mm}" +
+    ".nxt{display:flex;justify-content:space-between;align-items:center;gap:2mm;margin:1mm 0;padding:1.4mm 2mm;border:.45mm solid #5b2a86;border-radius:1.2mm;background:#ede4f7;color:#3b1a5a;font-weight:700;font-size:1.12em}.nxt b{font-size:1.1em}.nxt b.fill{flex:1;max-width:55%;border-bottom:.3mm solid #3b1a5a;background:#fff;height:5.5mm;padding:0 1mm;font-weight:400;font-size:.9em;color:#777}.slip>*{flex-shrink:0}.slip{border:.4mm dashed #999;padding:3mm 3.2mm;position:relative;overflow:hidden;display:flex;flex-direction:column;gap:1.1mm}.slip.big{height:283mm;font-size:9.5pt;border:0;padding:6mm}" +
     ".rib{position:absolute;right:0;top:0;background:#5b2a86;color:#fff;font-size:6pt;letter-spacing:.4px;padding:.6mm 2mm;font-weight:700}.adm .rib{background:#7a1f44}" +
     ".hd{display:block;position:relative;min-height:9mm;padding-left:20mm;border-bottom:.35mm solid #5b2a86;padding-bottom:1mm;margin-right:24mm}.hd b,.hd span{display:block}.lg{position:absolute;top:0;width:9mm;height:9mm;background-repeat:no-repeat;background-position:center;background-size:contain;-webkit-print-color-adjust:exact;print-color-adjust:exact}.lg.sh{left:0}.lg.eg{left:10mm}.big .lg{width:14mm;height:14mm}.big .lg.eg{left:15mm}.big .hd{padding-left:31mm;min-height:14mm}" +
     (() => { const B = brand(); return (B.SHIELD ? ".lg.sh{background-image:url(" + B.SHIELD + ")}" : "") + (B.LOGO ? ".lg.eg{background-image:url(" + B.LOGO + ")}" : ""); })() +
@@ -5734,7 +5733,7 @@
       if (logo) { const lw = (logo.w / logo.h) * g.lh; pg.ops.push("q " + num(lw) + " 0 0 " + num(g.lh) + " " + num(mx) + " " + num(PH - top - 5 - g.lh) + " cm /Im1 Do Q"); mx += lw + 6; }
       const tw = x + w - rw - 4 - mx, gl = words("SONS OF BETHEL SAVINGS GROUP", tw, true, g.name);
       gl.forEach((ln, i) => T(pg, mx, top + 5 + g.name + i * g.name * 1.15, ln, true, g.name, PUR)); T(pg, mx, top + 5 + g.name + gl.length * g.name * 1.15 + 1, s.heading, false, g.head, INK);
-      const ly = top + 5 + g.lh + 4; hline(pg, x + 6, x + w - 6, ly, PUR, 0.7);
+      const ly = Math.max(top + 5 + g.lh + 4, top + 5 + g.name + gl.length * g.name * 1.15 + 1 + 5); hline(pg, x + 6, x + w - 6, ly, PUR, 0.7);
       let y = ly + 5 + g.name; T(pg, x + 6, y, s.name, true, g.name, INK); const nw = widthOf(clean(s.name), true, g.name); T(pg, x + 6 + nw + 8, y, s.idLine, false, g.fs + 0.6, INK); TR(pg, x + w - 6, y, s.period, false, g.small + 0.4, GREY);
       return y + 4;
     };
@@ -5742,10 +5741,11 @@
     const tableHead = (pg, x, y, w, g, c) => { rect(pg, x + 6, y, c.inner, g.rh + 1, SOFT); const b = y + g.rh - 2; T(pg, x + 8, b, "Date", true, g.fs); T(pg, x + 8 + c.dw, b, "Details", true, g.fs); TR(pg, x + 6 + c.dw + c.dt + c.sw - 2, b, "Savings", true, g.fs); TR(pg, x + 6 + c.dw + c.dt + c.sw + c.lw - 2, b, "Loan", true, g.fs); TR(pg, x + 6 + c.inner - 2, b, "Balance", true, g.fs); return y + g.rh + 1; };
     const drawRows = (pg, x, y, rows, g, c) => { rows.forEach((r) => { const b = y + g.rh - 2.4; T(pg, x + 8, b, r[0], false, g.fs); T(pg, x + 8 + c.dw, b, fit(r[1], false, g.fs, c.dt - 4), false, g.fs);
       TR(pg, x + 6 + c.dw + c.dt + c.sw - 2, b, r[2], false, g.fs, String(r[2]).charAt(0) === "-" ? RED : INK); TR(pg, x + 6 + c.dw + c.dt + c.sw + c.lw - 2, b, r[3], false, g.fs, String(r[3]).charAt(0) === "-" ? RED : INK); TR(pg, x + 6 + c.inner - 2, b, r[4], false, g.fs); hline(pg, x + 6, x + 6 + c.inner, y + g.rh, HAIR, 0.3); y += g.rh; }); return y; };
-    const footer = (pg, x, bottom, w, s, g) => {
-      const fh = footH(s, w, g); let y = bottom - fh + 4;
+    const footer = (pg, x, bottom, w, s, g, from) => {
+      const fh = footH(s, w, g), base = bottom - fh + 4, sumH = s.summary.length * g.sum + 4 + (s.next ? g.sum + 9 : 0); let ys = from != null ? Math.min(Math.max(from, 0), base) : base, y = ys;   // the summary sits right under the last entry; the acknowledgement and signatures stay at the foot
       s.summary.forEach((l) => { y += g.sum; T(pg, x + w * 0.42, y - 2.2, l[0], !!l[2], g.fs + 0.2); TR(pg, x + w - 8, y - 2.2, l[1], !!l[2], g.fs + 0.2); hline(pg, x + w * 0.42, x + w - 6, y, HAIR, 0.3); });
-      y += 4; if (s.next) { const bh = g.sum + 4; rect(pg, x + 6, y, w - 12, bh, "#ede4f7", PUR); T(pg, x + 10, y + bh / 2 + g.fs * 0.35, s.next[0], true, g.fs + 0.8, PUR); TR(pg, x + w - 10, y + bh / 2 + g.fs * 0.35, s.next[1], true, g.fs + 1, PUR); y += bh + 5; }
+      y += 4; if (s.next) { const bh = g.sum + 4, ty = y + bh / 2 + g.fs * 0.35; rect(pg, x + 6, y, w - 12, bh, "#ede4f7", PUR); T(pg, x + 10, ty, s.next[0], true, g.fs + 0.8, PUR); if (s.next[1]) TR(pg, x + w - 10, ty, s.next[1], true, g.fs + 1, PUR); else { const fx = x + w * 0.62; T(pg, fx - widthOf("UGX", true, g.fs + 0.6) - 3, ty, "UGX", true, g.fs + 0.6, PUR); rect(pg, fx, y + 2, x + w - 10 - fx, bh - 4, "#ffffff", PUR); } y += bh + 5; }
+      y = base + sumH; 
       (s.notes || []).forEach((n) => words(n, w - 12, false, g.small).forEach((ln) => { y += g.small * 1.3; T(pg, x + 6, y - 1, ln, false, g.small, ADM); })); y += 4;
       const al = words(s.ack, w - 18, false, g.ack), ah = al.length * g.ack * 1.3 + 6; rect(pg, x + 6, y, w - 12, ah, null, PUR); al.forEach((ln, i) => T(pg, x + 9, y + 3 + g.ack + i * g.ack * 1.3 - 1, ln, false, g.ack)); y += ah + 18;
       const cw3 = (w - 12 - 16) / 3; (s.sig || []).forEach((lb, i) => { const sx = x + 6 + i * (cw3 + 8); hline(pg, sx, sx + cw3, y, INK, 0.5); T(pg, sx + cw3 / 2 - widthOf(clean(lb), false, g.small) / 2, y + g.small + 1.5, lb, false, g.small, GREY); });
@@ -5757,12 +5757,12 @@
     /* one statement on its own page(s): rows continue over as many pages as they need; the summary and signatures close the last one */
     const big = (s) => { const g = geo(true), c = cols(FW, true), all = rowsOf(s), top0 = M, probe = newPage(); pages.pop(); let pos = 0;
       for (;;) { const pg = newPage(); rect(pg, M, M, FW, FH, null, "#999999", true); let y = headerTo(pg, M, top0, FW, s, g); y = tableHead(pg, M, y, FW, g, c); const fh = footH(s, FW, g), room = Math.floor((M + FH - 6 - y) / g.rh), roomF = Math.floor((M + FH - fh - 6 - y) / g.rh), left = all.length - pos;
-        if (left <= roomF) { drawRows(pg, M, y, all.slice(pos), g, c); footer(pg, M, M + FH - 2, FW, s, g); return; }
+        if (left <= roomF) { const ey = drawRows(pg, M, y, all.slice(pos), g, c); footer(pg, M, M + FH - 2, FW, s, g, ey + 6); return; }
         const take = Math.min(room, left); drawRows(pg, M, y, all.slice(pos, pos + take), g, c); pos += take; if (pos >= all.length) { const p2 = newPage(); rect(p2, M, M, FW, FH, null, "#999999", true); let y2 = headerTo(p2, M, top0, FW, s, g); footer(p2, M, M + FH - 2, FW, s, g); return; } } };
     const gs = geo(false), cs = cols(cw, false), fitsSmall = (s) => { const n = rowsOf(s).length, hd = 5 + gs.lh + 4 + 5 + gs.name + 4 + gs.rh + 1, room = Math.floor((ch - 6 - footH(s, cw, gs) - hd) / gs.rh); return n <= Math.min(QUARTER_ROWS, room); };
     const per = model.perPage === 1 ? 1 : 4, copies = []; (model.slips || []).forEach((s) => { if (copies.indexOf(s.copy) < 0) copies.push(s.copy); });
     copies.forEach((cp) => { const mine = model.slips.filter((s) => s.copy === cp), small = per === 4 ? mine.filter(fitsSmall) : [], large = mine.filter((s) => small.indexOf(s) < 0);
-      for (let i = 0; i < small.length; i += 4) { const pg = newPage(); small.slice(i, i + 4).forEach((s, k) => { const x = M + (k % 2) * (cw + GAP), top = M + Math.floor(k / 2) * (ch + GAP); rect(pg, x, top, cw, ch, null, "#999999", true); let y = headerTo(pg, x, top, cw, s, gs); y = tableHead(pg, x, y, cw, gs, cs); drawRows(pg, x, y, rowsOf(s), gs, cs); footer(pg, x, top + ch - 2, cw, s, gs); }); }
+      for (let i = 0; i < small.length; i += 4) { const pg = newPage(); small.slice(i, i + 4).forEach((s, k) => { const x = M + (k % 2) * (cw + GAP), top = M + Math.floor(k / 2) * (ch + GAP); rect(pg, x, top, cw, ch, null, "#999999", true); let y = headerTo(pg, x, top, cw, s, gs); y = tableHead(pg, x, y, cw, gs, cs); const ey = drawRows(pg, x, y, rowsOf(s), gs, cs); footer(pg, x, top + ch - 2, cw, s, gs, ey + 6); }); }
       large.forEach(big); });
     if (!pages.length) { const pg = newPage(); T(pg, M, 60, "No members have entries in this financial year.", false, 11); }
     return assemble(pages, logo, model.title || "Final statements", shield);
