@@ -91,6 +91,12 @@
     sh.getRange(1, 1, 1, width).setValues([header]);
     if (rows.length) sh.getRange(2, 1, rows.length, width).setValues(rows);
   }
+  /* One new row at the end of a collection (used for sign-in events): never rewrites or reads the rest of the sheet. */
+  function appendOne(ss, k, obj) {
+    const c = COLLECTIONS[k], header = c.cols.concat(["_extra"]), sh = sheetOf(ss, c.sheet, header), width = c.cols.length + 1, at = Math.max(sh.getLastRow(), 1) + 1;
+    const row = toRow(c.cols, obj); row.forEach((v) => { if (typeof v === "string" && v.length > CELL_LIMIT) throw new Error("CELL_TOO_LARGE"); });
+    ensureText(sh, c.cols, at); sh.getRange(at, 1, 1, width).setValues([row]); return true;
+  }
   /* An EARLIER version wrote dates that Google Sheets converted and then saved them back in a shifted form. Detect exactly that damage, so the installer can clear the partial install and reload from the verified records. */
   const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
   function damagedByEarlierVersion(ss) {
@@ -153,5 +159,5 @@
     const sh = sheetOf(ss, META); const keys = Object.keys(m);
     sh.getRange(1, 1, keys.length, 2).setValues(keys.map((k) => [k, m[k]]));
   }
-  return { COLLECTIONS, writeChanged, writeDelta, readCollection, writeCollection, readAll, writeAll, guardNoLoss, readMeta, writeMeta, toRow, fromRow, damagedByEarlierVersion, resetPlatformData };
+  return { COLLECTIONS, writeChanged, writeDelta, readCollection, writeCollection, appendOne, readAll, writeAll, guardNoLoss, readMeta, writeMeta, toRow, fromRow, damagedByEarlierVersion, resetPlatformData };
 });

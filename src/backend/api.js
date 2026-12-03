@@ -43,15 +43,28 @@
     });
   }
 
+  /* Sign-in activity goes into the same audit trail as every other action. It is best-effort: if it cannot be written, the sign-in itself is never blocked. Never records a password or a code. */
+  function logEvent(env, action, id, role, reason) {
+    try {
+      env.lock.waitLock(5000);
+      try { const now = env.now(); S.appendOne(env.ss, "auditLog", { id: "AUD-" + String(env.randomToken ? env.randomToken() : now).slice(0, 10), timestamp: now, date: D.todayISO(), entityType: "Sign-in", entityId: String(id || "").slice(0, 40), action, previousValue: null, newValue: null, by: String(id || "").slice(0, 40), role: role || "", reason: reason || "" }); }
+      finally { env.lock.releaseLock(); }
+    } catch (e) { /* never block a sign-in */ }
+  }
   function handle(env, body) {
     if (!body || typeof body !== "object") return fail("INVALID_REQUEST");
     try {
       if (body.action === "ping") return { ok: true, pong: true };
-      if (body.action === "login") return A.login(env, { users: S.readCollection(env.ss, "users"), members: S.readCollection(env.ss, "members") }, body.id, body.pin);
+      if (body.action === "login") {
+        const lr = A.login(env, { users: S.readCollection(env.ss, "users"), members: S.readCollection(env.ss, "members") }, body.id, body.pin);
+        if (lr && lr.ok && lr.user) logEvent(env, "Signed in", lr.user.id, lr.user.role, lr.user.readOnly ? "View-only (SOB ID and name)" : ""); else logEvent(env, "Sign-in failed", body.id, "", String((lr && lr.error) || "").split(":")[0]);
+        return lr;
+      }
       /* Verification codes (public, no session): sent to the email on record, or by SMS when there is no email. The reply is the same whether or not the details matched. */
       if (body.action === "otpStart") {
         const r = A.otpStart(env, { users: S.readCollection(env.ss, "users"), members: S.readCollection(env.ss, "members") }, body.id, body.contact);
         const generic = { ok: true, message: "If those details match a member, a code has been sent to the email on record (or by SMS if there is no email). It works for 10 minutes." };
+        if (r.send) logEvent(env, "Code requested", body.id, "", r.send.channel);
         if (!r.send) return generic;
         if (r.send.channel === "email") { try { if (!env.mail) throw new Error("no mail"); env.mail(r.send.to, r.send.subject, r.send.body); } catch (e) { return fail("EMAIL_UNAVAILABLE: the email could not be sent. Ask the Secretary for help"); } }
         else { const sms = env.gateways && env.gateways.SMS, to = N.normalizePhone(r.send.to); if (!sms || !sms.live || !to) return fail("SMS_UNAVAILABLE: the text message could not be sent. Ask the Secretary for help"); const x = sms.send({ to, body: r.send.body }); if (!x || !x.ok) return fail("SMS_UNAVAILABLE: the text message could not be sent. Ask the Secretary for help"); }
@@ -61,8 +74,9 @@
         env.lock.waitLock(20000);
         try {
           const users = S.readCollection(env.ss, "users"), r = A.otpVerify(env, { users, members: S.readCollection(env.ss, "members") }, body.id, body.code, body.password);
-          if (!r.ok) return r;
+          if (!r.ok) { const bc = String(r.error || "").split(":")[0]; env.lock.releaseLock(); logEvent(env, "Wrong or expired code", body.id, "", bc); env.lock.waitLock(20000); return r; }
           S.writeCollection(env.ss, "users", users);
+          try { S.appendOne(env.ss, "auditLog", { id: "AUD-" + String(env.randomToken()).slice(0, 10), timestamp: env.now(), date: D.todayISO(), entityType: "Sign-in", entityId: r.user.id, action: "Password set (registered or reset)", previousValue: null, newValue: null, by: r.user.id, role: r.user.role, reason: "Verified by a code sent to " + (r.proved || "the contact on record") }); } catch (e) { /* best effort */ }
           /* typing the code that was sent to the member's phone proves that phone: remember it, for the number as it is now */
           if (r.proved === "phone") { try { const mem = S.readCollection(env.ss, "members"), m = mem.find((x) => x.id === r.memberId), no = m && N.normalizePhone(m.phone); if (m && no) { m.phoneConfirmed = D.todayISO(); m.phoneConfirmedNo = no; m.phoneConfirmedBy = "member (code)"; S.writeCollection(env.ss, "members", mem); } } catch (e) { /* the sign-in still succeeds */ } }
           return { ok: true, token: r.token, user: r.user };

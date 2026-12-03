@@ -111,7 +111,7 @@ let memberPin = null, f = 0; const tests = []; const t = (n, fn) => tests.push([
     const out = path.join(tmp, "backup.json"), ex = JSON.parse(fs.readFileSync(out, "utf8")), orig = JSON.parse(ex.payload);
     Object.keys(sheets).forEach((k) => delete sheets[k]); Object.keys(cache).forEach((k) => delete cache[k]); props.SOB_INITIAL_ADMIN_PIN = adminPin; sb.setupAdmin();
     const r = await run(["restore-backup", out], base); assert.equal(r.code, 0, r.out); assert.ok(!/FAIL/.test(r.out), r.out); assert.match(r.out, /every loan balance identical/);
-    const v = JSON.parse((await run(["verify"], base)).out); assert.equal(v.counts.transactions, orig.transactions.length); assert.equal(v.counts.audit, orig.auditLog.length);
+    const v = JSON.parse((await run(["verify"], base)).out); assert.equal(v.counts.transactions, orig.transactions.length); assert.ok(v.counts.audit >= orig.auditLog.length && v.counts.audit <= orig.auditLog.length + 3, "every audit entry restored; the restore tool's own sign-in may add one or two");
     const u = await run(["import-users", path.join(tmp, "users.json")], base); assert.equal(u.code, 0, "sign-ins re-provisioned after recovery: " + u.out);
   });
   for (const [n, fn] of tests) { try { await fn(); console.log("  ok  " + n); } catch (e) { f++; console.log("FAIL  " + n + "\n      " + String(e.message).split("\n").slice(0, 6).join("\n      ")); } }

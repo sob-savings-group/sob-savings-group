@@ -1,5 +1,5 @@
 (function () {
-  const { h, ugx, num, badge, Card, Table, State, Modal, Form, toast, friendly, Busy, Icon, Banner, Empty, Confirm, Chips } = window.SOBUI;
+  const { h, ugx, num, badge, Card, Table, State, Modal, Form, toast, friendly, Busy, Icon, Banner, Empty, Confirm, Chips, Progress, pct } = window.SOBUI;
   const S = window.SOB, CFG = window.SOB_CONFIG || {}, RMD = S.reminders, D = S.dates, L = S.ledger, G = S.gov, LN = S.loans, N = S.notify, AT = S.airtime, C = S.cycle, K = S.kpis, R = S.reports, FYM = S.fy, RSV = S.reserve, PRC = S.profitrec, HLN = S.histloans, FRP = S.finreports;
   const app = document.getElementById("app");
   const st = { store: null, db: null, user: null, view: null, live: !!CFG.ledgerUrl, memberView: null };
@@ -1075,7 +1075,42 @@ add("Pay from savings", G.can(c, "loan.repay") && loan.status === "Active" && !l
       act(async (f) => { await commit("resolveDiscrepancy", { id, decision: f.decision, reason: f.reason, evidence: f.evidence, entry: f.decision === "ACCEPT_SOURCE_WITH_ENTRY" ? { type: f.etype, amount: f.eamt, date: f.edate, memberId: f.emember } : undefined }); document.querySelector(".modal-bg") && document.querySelector(".modal-bg").remove(); }, "Resolved")) }, "Resolve"));
     drill("Discrepancy " + d.subject, null, body);
   }
-  function audit() { const all = (st.db.auditLog || []).slice().reverse(); return Searchable("Search audit trail", (q) => { const hit = all.filter((a) => !q || ((a.entityType || "") + " " + (a.entityId || "") + " " + (a.action || "") + " " + (a.by || "") + " " + (a.reason || "")).toLowerCase().includes(q)); return h("div", null, h("p", { class: "mute", style: "font-size:13px" }, hit.length > 200 ? "Showing the latest 200 of " + hit.length + " — search to narrow." : (hit.length === 1 ? "1 entry" : hit.length + " entries")), Table([{ label: "When", render: (a) => D.toDisplay(a.date) }, { label: "Entity", render: (a) => a.entityType + " " + a.entityId }, { label: "Action", key: "action" }, { label: "By", key: "by" }, { label: "Reason", key: "reason" }], hit.slice(0, 200), null, "No audit entries match")); }); }
+  /* ACTIVITY AUDIT: every action and sign-in, who did it and when. Filter by kind of activity and period; search by name, ID or words; download or share as PDF. */
+  const AUD_KINDS = [["all", "Everything"], ["money", "Money"], ["loans", "Loans"], ["members", "Members"], ["signin", "Sign-ins"], ["approvals", "Approvals"], ["yearend", "Year-end"], ["other", "Other"]];
+  const audKind = (a) => { const t = String(a.entityType || "").toLowerCase(), x = t + " " + String(a.action || "").toLowerCase();
+    if (/sign-in/.test(t)) return "signin"; if (/approv/.test(x)) return "approvals"; if (/loan|guarant|secur|repay/.test(t)) return "loans"; if (/member|user|contact|email|phone/.test(t)) return "members";
+    if (/cycle|share|year|profit|reserve|opening|carry/.test(x)) return "yearend"; if (/transaction|entry|subscr|bank|expense|income|saving|withdraw|batch|receipt/.test(x)) return "money"; return "other"; };
+  const audTime = (a) => { try { return a.timestamp ? new Date(a.timestamp).toLocaleTimeString("en-GB", { timeZone: "Africa/Kampala", hour: "2-digit", minute: "2-digit" }) : ""; } catch (e) { return ""; } };
+  const AUD_PER = [["all", "All time"], ["today", "Today"], ["yesterday", "Yesterday"], ["week", "This week"], ["month", "This month"]];
+  let audSt = { kind: "all", per: "all" };
+  function registeredPanel() {
+    if (!(st.db.users || []).length && st.user.role !== "Admin") return null;
+    const us = (st.db.users || []).filter((u) => u.memberId), by = {}; us.forEach((u) => { by[u.memberId] = u; });
+    const act = st.db.members.filter((m) => m.status !== "Inactive"), set = act.filter((m) => by[m.id] && !by[m.id].mustChangePin), wait = act.filter((m) => by[m.id] && by[m.id].mustChangePin), none = act.filter((m) => !by[m.id]);
+    const lastIn = {}; (st.db.auditLog || []).forEach((a) => { if (a.entityType === "Sign-in" && a.action === "Signed in") lastIn[a.entityId] = a.date; });
+    const list = (arr, label) => arr.length ? h("details", { class: "aud-reg" }, h("summary", null, label + " (" + arr.length + ")"), h("div", { class: "mute", style: "font-size:13px;line-height:1.7" }, arr.map((m) => h("div", null, m.id + " — " + m.name + (lastIn[m.id] ? " · last in " + D.toDisplay(lastIn[m.id]) : ""))))) : null;
+    return h("div", { class: "card", id: "reg-panel" }, h("h2", { class: "sec" }, "Who has registered"), h("p", null, h("b", null, set.length + " of " + act.length), " members have set their password."),
+      Progress(pct(set.length, act.length), "c-avail", "Registered members"), list(wait, "Not yet set up (have a sign-in, no password chosen)"), list(none, "No sign-in created yet (Admin: Sign-ins → make sign-ins)"), list(set, "Registered"));
+  }
+  function audit() {
+    const all = (st.db.auditLog || []).slice().reverse(), TODAY = today();
+    const body = h("div"), paint = () => body.replaceChildren(build());
+    const rangeOf = (k) => (k === "all" ? null : D.presetPeriod(k, TODAY));
+    const build = () => { const r = rangeOf(audSt.per), q = (body.q || "").trim().toLowerCase();
+      const inPer = all.filter((a) => !r || (String(a.date || "") >= r.from && String(a.date || "") <= r.to)), counts = {}; AUD_KINDS.forEach(([k]) => { counts[k] = k === "all" ? inPer.length : inPer.filter((a) => audKind(a) === k).length; });
+      const hit = inPer.filter((a) => (audSt.kind === "all" || audKind(a) === audSt.kind) && (!q || ((a.entityType || "") + " " + (a.entityId || "") + " " + (a.action || "") + " " + (a.by || "") + " " + (a.role || "") + " " + (a.reason || "")).toLowerCase().includes(q)));
+      const who = new Set(hit.map((a) => a.by).filter(Boolean)).size, rows = hit.slice(0, 500).map((a) => ({ when: D.toDisplay(a.date) + (audTime(a) ? " " + audTime(a) : ""), who: (a.by || "") + (a.role ? " (" + a.role + ")" : ""), what: ((a.entityType || "") + " " + (a.entityId || "")).trim(), action: a.action || "", reason: a.reason || "" }));
+      const period = (r ? r.label : "All time") + " · " + (AUD_KINDS.find((x) => x[0] === audSt.kind) || [])[1] + (q ? " · “" + q + "”" : ""), rep = { title: "Activity audit", columns: ["when", "who", "what", "action", "reason"], labels: { when: "When", who: "Who", what: "What", action: "Action", reason: "Reason" }, rows, totals: { actions: hit.length, people: who }, period };
+      return h("div", null,
+        h("div", { class: "chips wrap", role: "group", "aria-label": "Period" }, AUD_PER.map(([k, l]) => h("button", { class: "chip" + (audSt.per === k ? " on" : ""), "data-aper": k, onclick: () => { audSt.per = k; paint(); } }, l))),
+        h("div", { class: "chips wrap", role: "group", "aria-label": "Kind of activity" }, AUD_KINDS.map(([k, l]) => h("button", { class: "chip" + (audSt.kind === k ? " on" : ""), "data-akind": k, onclick: () => { audSt.kind = k; paint(); } }, l + " " + counts[k]))),
+        h("p", { class: "mute", style: "font-size:13px", id: "aud-count" }, hit.length ? hit.length + (hit.length === 1 ? " action" : " actions") + " by " + who + (who === 1 ? " person" : " people") + (hit.length > 500 ? " · showing the latest 500 (narrow the filters to see the rest)" : "") : "Nothing recorded for this choice."),
+        hit.length ? h("div", { class: "row" }, h("button", { id: "aud-dl", onclick: () => downloadReport(rep, period) }, "Download PDF"), h("button", { id: "aud-wa", onclick: () => shareReport(rep, period) }, "Share PDF on WhatsApp")) : null,
+        Table([{ label: "When", m: "t", render: (a) => a.when }, { label: "Who", m: "b", render: (a) => a.who }, { label: "Action", m: "v", render: (a) => a.action }, { label: "What", key: "what" }, { label: "Reason", key: "reason" }], rows, null, "No audit entries match"));
+    };
+    const inp = h("input", { type: "search", class: "search", placeholder: "Search a name, ID or action", "aria-label": "Search the audit trail", oninput: (e) => { body.q = e.target.value; paint(); } });
+    paint(); return h("div", null, h("p", { class: "mute" }, "Every action and every sign-in, with who did it and when. Nothing here can be edited or deleted."), registeredPanel(), inp, body);
+  }
 
   /* ---------- member portal ---------- */
   const me = () => st.user.memberId;
