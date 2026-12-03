@@ -55,13 +55,12 @@
     return out;
   }
   /* what the member starts the next financial year with: its own coloured box on every statement (mandatory) */
-  function nextOpening(s) { return ["Opening savings FY" + s.year + "/" + (Number(s.year) + 1), "UGX " + num(s.projected ? s.projected.left : s.closing)]; }
+  function nextOpening(s, copy) { return ["Opening savings FY" + s.year + "/" + (Number(s.year) + 1), copy === "admin" ? "" : "UGX " + num(s.projected ? s.projected.left : s.closing)]; }   // the Administration copy leaves it EMPTY: the member writes their own figure when returning it
   function noteLines(s) {
     const out = [];
     if (s.loans.length) out.push(["owes", "Loan still owed after the share-out: " + s.loans.map((l) => l.id + " UGX " + num(l.owed)).join("; ") + ". It stays payable."]);
     if (s.guarantees.length) out.push(["guar", "Guarantor: your savings of UGX " + num(s.guarantees.reduce((a, g) => a + g.amount, 0)) + " stay in the account for " + s.guarantees.map((g) => g.loanId + (g.borrower ? " (" + g.borrower + ")" : "") + " UGX " + num(g.amount)).join("; ") + " until repayments release them."]);
-    if (s.projected && s.projected.subscription > 0 && !s.projected.subUnpaid) out.push(["subok", "The annual subscription (UGX " + num(s.projected.subscription) + ") for " + s.year + " is already taken off the share-out above. This is your final amount."]);
-    else if (!s.subscriptionPaid) out.push(["unpaid", "The annual subscription (UGX " + num(s.subscriptionAmount) + ") for " + s.year + " is not yet fully paid."]);
+    if (!s.subscriptionPaid && !(s.projected && s.projected.subscription > 0 && !s.projected.subUnpaid)) out.push(["unpaid", "The annual subscription (UGX " + num(s.subscriptionAmount) + ") for " + s.year + " is not yet fully paid."]);
     return out.map((x) => x[1]);
   }
   const ackText = (s) => "I acknowledge that I have received UGX " + num(s.projected ? s.projected.payout : s.paidOut) + " as my share-out" + (s.shareOutDate ? " of " + D.toDisplay(s.shareOutDate) : "") + " for Financial Year " + s.year + ", and that the entries above are correct.";
@@ -76,7 +75,7 @@
       '<div class="hd"><i class="lg sh"></i><i class="lg eg"></i><b>SONS OF BETHEL SAVINGS GROUP</b><span>Final statement - Financial Year ' + s.year + "</span></div>" +
       '<div class="who"><b>' + esc(s.name) + "</b> &nbsp; " + (showId === false ? "" : esc(s.memberId)) + (s.phone ? " &nbsp; " + esc(s.phone) : "") + '<span class="per">' + esc(D.toDisplay(s.from)) + " to " + esc(D.toDisplay(s.to)) + "</span></div>" +
       '<table class="tx"><thead><tr><th>Date</th><th>Details</th><th class="n">Savings</th><th class="n">Loan</th><th class="n">Balance</th></tr></thead><tbody>' + (s.opening ? '<tr><td></td><td>Brought forward</td><td></td><td></td><td class="n">' + num(s.opening) + "</td></tr>" : "") + (rows || '<tr><td colspan="5">No entries in this year.</td></tr>') + "</tbody></table>" +
-      '<table class="sm">' + sum + "</table>" + '<div class="nxt"><span>' + esc(nextOpening(s)[0]) + "</span><b>" + esc(nextOpening(s)[1]) + "</b></div>" + notes +
+      '<table class="sm">' + sum + "</table>" + '<div class="nxt"><span>' + esc(nextOpening(s, copy)[0]) + "</span>" + (copy === "admin" ? '<b class="fill">UGX</b>' : "<b>" + esc(nextOpening(s, copy)[1]) + "</b>") + "</div>" + notes +
       '<div class="ack">' + esc(ackText(s)).replace(/UGX [\d,]+/, (m) => "<b>" + m + "</b>") + "</div>" +
       '<div class="sig"><div><i></i>' + sl[0] + "</div><div><i></i>" + sl[1] + "</div><div><i></i>" + sl[2] + "</div></div>" +
       '<div class="ref">' + esc(refText(s, showId)) + "</div></section>";
@@ -85,12 +84,12 @@
   function pdfModel(db, year, o) {
     o = o || {}; const list = all(db, year, o.ids, o.date), copies = (o.copies && o.copies.length ? o.copies : ["member", "admin"]), per = Number(o.perPage) === 1 ? 1 : 4, slips = [];
     const one = (s, cp) => ({ copy: cp, ribbon: cp === "admin" ? "ADMINISTRATION COPY" : "MEMBER COPY", heading: "Final statement - Financial Year " + s.year, name: s.name, idLine: [o.showId === false ? "" : s.memberId, s.phone].filter(Boolean).join("   "), period: D.toDisplay(s.from) + " to " + D.toDisplay(s.to),
-      opening: s.opening ? num(s.opening) : "", rows: s.rows.map((r) => [r.date, r.details, money(r.savings), money(r.loan), num(r.balance)]), summary: summaryLines(s), next: nextOpening(s), notes: noteLines(s), ack: ackText(s), sig: sigLabels(cp), ref: refText(s, o.showId) });
+      opening: s.opening ? num(s.opening) : "", rows: s.rows.map((r) => [r.date, r.details, money(r.savings), money(r.loan), num(r.balance)]), summary: summaryLines(s), next: nextOpening(s, cp), notes: noteLines(s), ack: ackText(s), sig: sigLabels(cp), ref: refText(s, o.showId) });
     copies.forEach((cp) => list.forEach((s) => slips.push(one(s, cp))));
     return { title: "Final statements FY" + year, year: Number(year), perPage: per, count: list.length, slips };
   }
   const CSS = "@page{size:A4;margin:7mm}*{box-sizing:border-box}body{font:7.4pt/1.28 Arial,Helvetica,sans-serif;color:#111;margin:0}.pg{width:196mm;height:283mm;page-break-after:always;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:0}.pg.one{display:block}.pg:last-child{page-break-after:auto}" +
-    ".nxt{display:flex;justify-content:space-between;align-items:center;gap:2mm;margin:1mm 0;padding:1.4mm 2mm;border:.45mm solid #5b2a86;border-radius:1.2mm;background:#ede4f7;color:#3b1a5a;font-weight:700;font-size:1.12em}.nxt b{font-size:1.1em}.slip>*{flex-shrink:0}.slip{border:.4mm dashed #999;padding:3mm 3.2mm;position:relative;overflow:hidden;display:flex;flex-direction:column;gap:1.1mm}.slip.big{height:283mm;font-size:9.5pt;border:0;padding:6mm}" +
+    ".nxt{display:flex;justify-content:space-between;align-items:center;gap:2mm;margin:1mm 0;padding:1.4mm 2mm;border:.45mm solid #5b2a86;border-radius:1.2mm;background:#ede4f7;color:#3b1a5a;font-weight:700;font-size:1.12em}.nxt b{font-size:1.1em}.nxt b.fill{flex:1;max-width:55%;border-bottom:.3mm solid #3b1a5a;background:#fff;height:5.5mm;padding:0 1mm;font-weight:400;font-size:.9em;color:#777}.slip>*{flex-shrink:0}.slip{border:.4mm dashed #999;padding:3mm 3.2mm;position:relative;overflow:hidden;display:flex;flex-direction:column;gap:1.1mm}.slip.big{height:283mm;font-size:9.5pt;border:0;padding:6mm}" +
     ".rib{position:absolute;right:0;top:0;background:#5b2a86;color:#fff;font-size:6pt;letter-spacing:.4px;padding:.6mm 2mm;font-weight:700}.adm .rib{background:#7a1f44}" +
     ".hd{display:block;position:relative;min-height:9mm;padding-left:20mm;border-bottom:.35mm solid #5b2a86;padding-bottom:1mm;margin-right:24mm}.hd b,.hd span{display:block}.lg{position:absolute;top:0;width:9mm;height:9mm;background-repeat:no-repeat;background-position:center;background-size:contain;-webkit-print-color-adjust:exact;print-color-adjust:exact}.lg.sh{left:0}.lg.eg{left:10mm}.big .lg{width:14mm;height:14mm}.big .lg.eg{left:15mm}.big .hd{padding-left:31mm;min-height:14mm}" +
     (() => { const B = brand(); return (B.SHIELD ? ".lg.sh{background-image:url(" + B.SHIELD + ")}" : "") + (B.LOGO ? ".lg.eg{background-image:url(" + B.LOGO + ")}" : ""); })() +
