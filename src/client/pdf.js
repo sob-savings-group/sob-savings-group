@@ -257,7 +257,7 @@
     const rect = (pg, x, top, w, h, fill, stroke, dash) => { pg.ops.push((dash ? "[3 2] 0 d " : "") + (fill ? hex(fill) + " rg " : "") + (stroke ? hex(stroke) + " RG 0.5 w " : "") + num(x) + " " + num(PH - top - h) + " " + num(w) + " " + num(h) + " re " + (fill && stroke ? "B" : fill ? "f" : "S") + (dash ? " [] 0 d" : "")); };
     const hline = (pg, x1, x2, y, color, wd) => pg.ops.push(hex(color) + " RG " + num(wd || 0.4) + " w " + num(x1) + " " + num(PH - y) + " m " + num(x2) + " " + num(PH - y) + " l S");
     const geo = (big) => big ? { name: 12, head: 8.5, lh: 36, rh: 10.4, fs: 7.4, sum: 9.6, small: 6.8, ack: 7.6 } : { name: 8.4, head: 6.8, lh: 24, rh: 9, fs: 6.2, sum: 8.4, small: 5.9, ack: 6.4 };
-    const footH = (s, w, g) => { const nl = (s.notes || []).reduce((a, n) => a + words(n, w - 12, false, g.small).length, 0), al = words(s.ack, w - 18, false, g.ack).length; return s.summary.length * g.sum + 4 + nl * (g.small * 1.3) + (nl ? 4 : 0) + al * (g.ack * 1.3) + 10 + (g === geo(true) ? 0 : 0) + 30 + 10; };
+    const footH = (s, w, g) => { const nl = (s.notes || []).reduce((a, n) => a + words(n, w - 12, false, g.small).length, 0), al = words(s.ack, w - 18, false, g.ack).length; return s.summary.length * g.sum + 4 + (s.next ? g.sum + 10 : 0) + nl * (g.small * 1.3) + (nl ? 4 : 0) + al * (g.ack * 1.3) + 10 + (g === geo(true) ? 0 : 0) + 30 + 10; };
     const headerTo = (pg, x, top, w, s, g) => {
       rect(pg, x, top, w, 0.1, null, null); const rw = widthOf(s.ribbon, true, 5.4) + 10; rect(pg, x + w - rw, top, rw, 8.6, s.copy === "admin" ? ADM : PUR); T(pg, x + w - rw + 5, top + 6.2, s.ribbon, true, 5.4, "#ffffff");
       let mx = x + 6; if (shield) { const sw = (shield.w / shield.h) * g.lh; pg.ops.push("q " + num(sw) + " 0 0 " + num(g.lh) + " " + num(mx) + " " + num(PH - top - 5 - g.lh) + " cm /Im2 Do Q"); mx += sw + 3; }
@@ -275,7 +275,8 @@
     const footer = (pg, x, bottom, w, s, g) => {
       const fh = footH(s, w, g); let y = bottom - fh + 4;
       s.summary.forEach((l) => { y += g.sum; T(pg, x + w * 0.42, y - 2.2, l[0], !!l[2], g.fs + 0.2); TR(pg, x + w - 8, y - 2.2, l[1], !!l[2], g.fs + 0.2); hline(pg, x + w * 0.42, x + w - 6, y, HAIR, 0.3); });
-      y += 4; (s.notes || []).forEach((n) => words(n, w - 12, false, g.small).forEach((ln) => { y += g.small * 1.3; T(pg, x + 6, y - 1, ln, false, g.small, ADM); })); y += 4;
+      y += 4; if (s.next) { const bh = g.sum + 4; rect(pg, x + 6, y, w - 12, bh, "#ede4f7", PUR); T(pg, x + 10, y + bh / 2 + g.fs * 0.35, s.next[0], true, g.fs + 0.8, PUR); TR(pg, x + w - 10, y + bh / 2 + g.fs * 0.35, s.next[1], true, g.fs + 1, PUR); y += bh + 5; }
+      (s.notes || []).forEach((n) => words(n, w - 12, false, g.small).forEach((ln) => { y += g.small * 1.3; T(pg, x + 6, y - 1, ln, false, g.small, ADM); })); y += 4;
       const al = words(s.ack, w - 18, false, g.ack), ah = al.length * g.ack * 1.3 + 6; rect(pg, x + 6, y, w - 12, ah, null, PUR); al.forEach((ln, i) => T(pg, x + 9, y + 3 + g.ack + i * g.ack * 1.3 - 1, ln, false, g.ack)); y += ah + 18;
       const cw3 = (w - 12 - 16) / 3; (s.sig || []).forEach((lb, i) => { const sx = x + 6 + i * (cw3 + 8); hline(pg, sx, sx + cw3, y, INK, 0.5); T(pg, sx + cw3 / 2 - widthOf(clean(lb), false, g.small) / 2, y + g.small + 1.5, lb, false, g.small, GREY); });
       TR(pg, x + w - 6, bottom - 3, s.ref, false, g.small - 0.3, GREY);
