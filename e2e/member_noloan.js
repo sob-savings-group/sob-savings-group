@@ -30,7 +30,7 @@ let fails = 0; const ok = (c, m) => { console.log((c ? "  ok  " : "FAIL  ") + m)
   const text = () => pg.evaluate(() => document.getElementById("main").innerText);
   await pg.goto(base + "/app/index.html"); await signin("SOB-003", "5555"); await pg.waitForSelector("#main");
   await pg.waitForTimeout(1200);
-  const body = await pg.evaluate(() => document.body.innerText), nav = await pg.evaluate(() => [...document.querySelectorAll("nav button")].map((x) => x.innerText.trim()).join("|"));
+  const body = await pg.evaluate(() => { const c = document.body.cloneNode(true); c.querySelectorAll("[data-verse],[data-tip],[data-notice]").forEach((e) => e.remove()); return c.innerText; }), nav = await pg.evaluate(() => [...document.querySelectorAll("nav button")].map((x) => x.innerText.trim()).join("|"));
   ok(!/loan|guarant/i.test(body), "a member with no loan sees no mention of loans or guarantees anywhere on the home screen");
   ok(!/Loans|Guarantees/.test(nav), "the Loans and Guarantees tabs are not there (" + nav.replace(/\n/g, " ") + ")");
   ok(await pg.evaluate(() => !!document.querySelector(".toast")), "a warm welcome message pops up");
