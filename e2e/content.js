@@ -39,6 +39,10 @@ const server = () => S.readAll(env.ss), rems = () => server().reminders || [];
   await pg.evaluate(() => document.querySelector('[data-nav="content"]').click()); await pg.waitForSelector("#content-manager");
   ok(await pg.locator("#content-starter").count() === 1, "an empty Content screen offers the starter content");
   await pg.screenshot({ path: "/tmp/content_empty.png", fullPage: true });
+  { /* NOTHING loaded yet: the members still get the verse of the day and the Grow section, automatically */
+    const p0 = await ctxB.newPage(); p0.on("pageerror", (e) => errs.push(e.message)); await p0.goto(base + "/app/index.html"); await p0.waitForSelector("#login-go"); await p0.fill("#mid", M1.id); await p0.fill("#pin", "1234"); await p0.click("#login-go").catch(() => {}); await p0.waitForTimeout(1500);
+    ok((server().contentItems || []).length === 0, "nothing has been loaded by an officer"); ok(await p0.locator("[data-verse]").count() === 1, "a member still sees today's verse on Home with nothing loaded");
+    await p0.evaluate(() => document.querySelector('[data-nav="grow"]').click()); await p0.waitForSelector("#grow"); ok(await p0.locator("[data-verse]").count() >= 40, "the Spiritual Corner is full from day one"); await p0.close(); }
   await pg.click("#content-starter"); await pg.waitForTimeout(1200);
   const n = (server().contentItems || []).length; ok(n > 60, "starter content loaded: " + n + " items");
   await pg.evaluate(() => document.querySelector('[data-nav="content"]').click()); await pg.waitForTimeout(300);

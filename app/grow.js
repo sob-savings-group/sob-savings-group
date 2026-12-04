@@ -4,7 +4,11 @@
 window.SOBGrow = function (E) {
   const { st, act, commit, render, today, go } = E, { h, toast, Form, Modal, Chips, Section, Row, List, Empty, Icon, Confirm } = window.SOBUI, CT = window.SOB.content;
   const items = (kind) => (st.db.contentItems || []).filter((x) => !kind || x.kind === kind);
-  const live = (kind, cat) => CT.published({ contentItems: st.db.contentItems || [] }, today(), { kind, category: cat });
+  /* WHAT MEMBERS READ: the officers' own items, plus the built-in starter pack for anything not loaded yet, so the Spiritual Corner, ideas and tips work from day one with nothing to set up.
+     Once an item is edited, retired or loaded by an officer, the officers' version always wins. */
+  const starter = () => { const S = window.SOB.contentSeed, pack = typeof S === "function" ? S() : S || []; return Array.isArray(pack) ? pack : []; };
+  const pool = () => { const real = st.db.contentItems || [], have = new Set(real.map((x) => x.seedKey).filter(Boolean)); return real.concat(starter().filter((p) => !have.has(p.seedKey)).map((p) => Object.assign({ id: "SEED-" + p.seedKey, status: "Published", pinned: false, startDate: "", endDate: "", link: "", reference: "", translation: "" }, p))); };
+  const live = (kind, cat) => CT.published({ contentItems: pool() }, today(), { kind, category: cat });
   const para = (t) => String(t || "").split(/\n{2,}/).map((x) => h("p", { class: "gr-p" }, x));
   const verseCard = (v, big) => h("div", { class: "card gr-verse" + (big ? " big" : ""), "data-verse": v.id }, h("div", { class: "gr-q" }, "“" + v.body + "”"), h("div", { class: "gr-ref" }, "— " + v.reference + (v.translation ? " (" + v.translation + ")" : "") + (v.category ? " · " + v.category : "")));
   const open = (it) => Modal(it.title, h("div", null, it.kind === "verse" ? verseCard(it, true) : para(it.body), it.link ? h("p", null, h("a", { href: it.link, target: "_blank", rel: "noopener noreferrer" }, "Read more")) : null, it.endDate ? h("p", { class: "mute" }, "Open until " + it.endDate) : null));
@@ -13,7 +17,7 @@ window.SOBGrow = function (E) {
   const require_addDays = (d, n) => window.SOB.dates.addDays(d, n);
   /* the Home page cards: today's verse, today's tip, and the notices that are live now */
   function homeCards(part) {
-    const db = { contentItems: st.db.contentItems || [] }, out = [], v = CT.daily(db, today(), "verse"), t = CT.daily(db, today(), "education"), ann = live("announcement").concat(live("notice")).slice(0, 3);
+    const db = { contentItems: pool() }, out = [], v = CT.daily(db, today(), "verse"), t = CT.daily(db, today(), "education"), ann = live("announcement").concat(live("notice")).slice(0, 3);
     if (part === "top") { ann.forEach((a) => out.push(h("div", { class: "card gr-note click", role: "button", tabindex: 0, "data-notice": a.id, onclick: () => open(a) }, h("b", null, a.title), h("div", { class: "mute" }, a.body.slice(0, 110) + (a.body.length > 110 ? "…" : ""))))); return out; }
     if (v) out.push(Section("Verse for today", h("button", { class: "iconbtn", "aria-label": "Spiritual Corner", onclick: () => { st.growTab = "verse"; go("grow"); } }, Icon("chevron"))), verseCard(v));
     if (t) out.push(Section("Money tip of the day"), h("div", { class: "card click", role: "button", tabindex: 0, "data-tip": t.id, onclick: () => open(t) }, h("b", null, t.title), h("div", { class: "mute" }, t.body.slice(0, 140) + (t.body.length > 140 ? "…" : ""))));
