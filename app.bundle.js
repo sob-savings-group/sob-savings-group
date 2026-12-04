@@ -2745,7 +2745,26 @@
     return L.activeTransactions(db).filter((t) => t.loanId === loan.id && t.type === "Loan Repayment" && t.date > since && t.date <= asOf).reduce((a, t) => a + (Number(t.amount) || 0), 0);
   }
   const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  /* OVERDUE loans: one SMS a day (not Sunday), each different and firmer than the last. Wording only; the amount comes from the ledger at the moment of sending. */
+  const OVERDUE_SMS = [
+    "UGX {amt} loan is overdue. No more excuses: please pay today or call Chairperson {tel}.",
+    "Reminder: UGX {amt} is still unpaid. Pay now. Delay is no longer accepted. Call {tel}.",
+    "UGX {amt} unpaid. The list of unpaid members goes to the Bishop {ld}. Pay now to stay off it.",
+    "Serious: your name is on the list for the Bishop {ld}. Clear UGX {amt} before then. Call {tel}.",
+    "Do not be embarrassed before the church. Clear UGX {amt} before {ld}, or the Bishop will act.",
+    "FINAL WARNING: UGX {amt} unpaid. The Bishop receives the list {ld}. Pay today. Call {tel}.",
+    "Last chance. Pay UGX {amt} today, or the Bishop acts on your name {ld}. Elder Pr. Kironde"
+  ];
+  function overdueSms(db, rec, f) {
+    const a = getAuto(db), n = Math.max(1, Number(rec.overdueN) || 1), ld = D.isISO(a.bishopListDate) ? (rec.asOf < a.bishopListDate ? "on " + ["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"][new Date(a.bishopListDate + "T00:00:00Z").getUTCDay()] : "now") : "soon";
+    const left = D.isISO(a.bishopListDate) && D.isISO(rec.asOf) ? daysBetween(rec.asOf, a.bishopListDate) : null;
+    const tel = a.contactPhone ? a.contactPhone.replace(/^256/, "0") : "the Chairperson";
+    const idx = left === 1 ? 5 : Math.min(n - 1, OVERDUE_SMS.length - 1), amt = Math.round(f.totalOutstanding).toLocaleString("en-US");
+    for (const i of [idx, Math.max(0, idx - 1), 0]) { const full = N.identify(smsText(fill(OVERDUE_SMS[i], { amt, tel, ld }).replace(/ \. /g, ". ")), rec.memberId); if (full.length <= SMS_ONE) return full; }
+    throw new Error("SMS_TOO_LONG: the overdue message would be longer than one SMS, so it was not sent");
+  }
   function composeSms(db, rec, f) {
+    if (rec.auto && rec.stage === "OVERDUE" && !((getConfig(db).templates[rec.level] || {}).sms)) return overdueSms(db, rec, f);
     const cfg = getConfig(db), custom = (cfg.templates[rec.level] || {}).sms, left = D.isISO(rec.deadline) && D.isISO(rec.asOf) ? daysBetween(rec.asOf, rec.deadline) : null;
     /* the friendly reminder counts down to the deadline, so each day's SMS reads differently: "5 days left", "4 days left" ... "Due tomorrow", "Due TODAY" */
     const COUNT = left === null || left < 0 ? null : left === 0 ? ["SOB: Due TODAY {dl}. Pay {total} now.", "SOB: Due today. Pay {amt} now.", "SOB: Due today. Pay {amt}."] : left === 1 ? ["SOB: Due TOMORROW. Pay {total} today.", "SOB: Due tomorrow. Pay {amt} today.", "SOB: Due tomorrow. Pay {amt}."] : left === 2 ? ["SOB: Only 2 days left! Pay {total} by {dl}.", "SOB: 2 days left! Pay {amt} by {dl}.", "SOB: 2 days left. Pay {amt}."] : ["SOB: {n} days left. Pay {total} by {dl}.", "SOB: {n} days left. Pay {amt} by {dl}.", "SOB: {n} days left. Pay {amt}."];
@@ -2926,16 +2945,17 @@
      Nothing is sent unless it is switched on AND the SMS gateway is live and tested. Each message is an ordinary reminder record (figures re-verified, audited), never longer than 50 characters.
      Each stage goes once per loan per deadline; a failed send is cancelled with its reason and retried at the next run. No ledger entry, loan or balance is ever changed. */
   const AUTO_DEFAULTS = { enabled: false, regularEveryDays: 7, adminAfterDays: 3, bishopDaysBefore: 2 };
-  const STAGE_LEVEL = { REGULAR: "FRIENDLY", ADMIN: "URGENT", BISHOP: "FINAL" };
-  const STAGE_LABEL = { REGULAR: "Regular reminder", ADMIN: "Notice: name goes to Church Administration", BISHOP: "Serious reminder: matter goes to the Bishop" };
+  const STAGE_LEVEL = { REGULAR: "FRIENDLY", ADMIN: "URGENT", BISHOP: "FINAL", OVERDUE: "FINAL" };
+  const STAGE_LABEL = { REGULAR: "Regular reminder", ADMIN: "Notice: name goes to Church Administration", BISHOP: "Serious reminder: matter goes to the Bishop", OVERDUE: "Overdue: a firmer message every day" };
   function getAuto(db) {
     const a = (((db && db.policy) || []).find((p) => p.id === KEY) || {}).auto || {}, n = (k) => (Number.isInteger(Number(a[k])) && a[k] !== "" && a[k] !== null && a[k] !== undefined ? Number(a[k]) : AUTO_DEFAULTS[k]);
-    return { enabled: a.enabled === true, regularEveryDays: n("regularEveryDays"), adminAfterDays: n("adminAfterDays"), bishopDaysBefore: n("bishopDaysBefore"), contactPhone: String(a.contactPhone || "").replace(/\D/g, ""), updatedBy: a.updatedBy || "", updatedDate: a.updatedDate || "" };
+    return { enabled: a.enabled === true, regularEveryDays: n("regularEveryDays"), adminAfterDays: n("adminAfterDays"), bishopDaysBefore: n("bishopDaysBefore"), contactPhone: String(a.contactPhone || "").replace(/\D/g, ""), bishopListDate: D.isISO(a.bishopListDate) ? a.bishopListDate : "", updatedBy: a.updatedBy || "", updatedDate: a.updatedDate || "" };
   }
   function setAuto(db, ctx, a) {
     G.require(ctx, "policy.manage"); a = a || {}; G.need(a.reason, "reason"); const cur = getAuto(db);
     const int = (k, lo, hi, what) => { const v = a[k] === undefined ? cur[k] : Number(a[k]); if (!Number.isInteger(v) || v < lo || v > hi) throw new Error("INVALID: " + what + " must be a whole number from " + lo + " to " + hi); return v; };
-    const next = { enabled: a.enabled === undefined ? cur.enabled : a.enabled === true || a.enabled === "true" || a.enabled === "yes", regularEveryDays: int("regularEveryDays", 1, 30, "days between regular reminders"), adminAfterDays: int("adminAfterDays", 1, 30, "days of non-payment before the Church Administration notice"), bishopDaysBefore: int("bishopDaysBefore", 0, 14, "days before the deadline for the Bishop notice"), contactPhone: a.contactPhone === undefined ? cur.contactPhone : String(a.contactPhone).replace(/\D/g, "") };
+    const next = { enabled: a.enabled === undefined ? cur.enabled : a.enabled === true || a.enabled === "true" || a.enabled === "yes", regularEveryDays: int("regularEveryDays", 1, 30, "days between regular reminders"), adminAfterDays: int("adminAfterDays", 1, 30, "days of non-payment before the Church Administration notice"), bishopDaysBefore: int("bishopDaysBefore", 0, 14, "days before the deadline for the Bishop notice"), contactPhone: a.contactPhone === undefined ? cur.contactPhone : String(a.contactPhone).replace(/\D/g, ""), bishopListDate: a.bishopListDate === undefined ? cur.bishopListDate : String(a.bishopListDate || "") };
+    if (next.bishopListDate && !D.isISO(next.bishopListDate)) throw new Error("INVALID: the date the list goes to the Bishop must be a real date");
     if (next.contactPhone && !/^(0|256)\d{9}$|^\d{9}$/.test(next.contactPhone)) throw new Error("INVALID: the Chairperson's number must be a Uganda number, e.g. 07xx xxx xxx");
     db.policy = db.policy || []; let rec = db.policy.find((p) => p.id === KEY); if (!rec) { rec = { id: KEY }; db.policy.push(rec); }
     const before = clone(getAuto(db)); rec.auto = Object.assign({}, next, { updatedBy: ctx.by, updatedDate: ctx.today });
@@ -2961,7 +2981,14 @@
             if (!had || had.status === "QUEUED" || had.status === "DRY_RUN") { const q = N.queue(db, ctx, { memberId: member.id, template: "custom", vars: { text: TP.text(db, "reminderThanks") }, channel: "SMS", dedupeKey: key }); N.dispatch(db, ctx, gateways, { ids: [q.id] }); if (q.status === "SENT") out.sent.push({ loanId: loan.id, memberId: member.id, stage: "THANKS", sms: q.body }); else out.failed.push({ loanId: loan.id, memberId: member.id, stage: "THANKS" }); } }
           continue; }
         const sch = schedule(db, cfg, loan, today); if (sch.error) { out.note = sch.error; break; }
-        if (sch.daysToDeadline < 0) { out.skipped.push({ loanId: loan.id, memberId: member.id, reason: "deadline has passed: officers follow up" }); continue; }
+        if (sch.daysToDeadline < 0) {   // OVERDUE: one firmer SMS every day (never Sunday, never twice in a day)
+          const prior = (db.reminders || []).filter((r) => r.auto && r.loanId === loan.id && r.stage === "OVERDUE" && done(r));
+          if (prior.some((r) => r.asOf === today)) { out.skipped.push({ loanId: loan.id, memberId: member.id, reason: "today's overdue message was already sent" }); continue; }
+          rec = prepare(db, ctx, { loanId: loan.id, level: STAGE_LEVEL.OVERDUE }); rec.auto = true; rec.stage = "OVERDUE"; rec.overdueN = prior.length + 1; rec.paidSinceLast = paidSince(db, loan, today);
+          const q0 = queueSms(db, ctx, { id: rec.id }); N.dispatch(db, ctx, gateways, { ids: [q0.outboxId] }); syncSms(db, ctx, { id: rec.id });
+          if (rec.delivery === "SMS_ACCEPTED") out.sent.push({ loanId: loan.id, memberId: member.id, stage: "OVERDUE", reminderId: rec.id, sms: rec.smsBody });
+          else { cancel(db, ctx, { id: rec.id, reason: "Automatic SMS was not accepted by the gateway; it will be tried again at the next run" }); out.failed.push({ loanId: loan.id, memberId: member.id, stage: "OVERDUE" }); }
+          continue; }
         const mine = (db.reminders || []).filter((r) => r.auto && r.loanId === loan.id && r.deadline === sch.deadline && done(r)), has = (st) => mine.some((r) => r.stage === st);
         const first = mine.slice().sort((x, y) => (x.asOf < y.asOf ? -1 : 1))[0], last = mine.slice().sort((x, y) => (x.asOf < y.asOf ? 1 : -1))[0];   // "last" = the latest automatic message of any kind, so the daily countdown carries on between the two notices
         const repaidSince = first && L.activeTransactions(db).some((t) => t.loanId === loan.id && t.type === "Loan Repayment" && t.date > first.asOf);
@@ -4020,7 +4047,7 @@
     recordBroughtForward: (db, ctx, a) => FYR.recordBroughtForward(db, ctx, { year: a.year, memberId: a.memberId, amount: a.amount, evidence: a.evidence, reason: a.reason }),
     voidBroughtForward: (db, ctx, a) => FYR.voidBroughtForward(db, ctx, { id: a.id, reason: a.reason }),
     setReceiptSms: (db, ctx, a) => RM.setReceipts(db, ctx, { enabled: a.enabled, reason: a.reason }),
-    setAutoReminders: (db, ctx, a) => RM.setAuto(db, ctx, { enabled: a.enabled, regularEveryDays: a.regularEveryDays, adminAfterDays: a.adminAfterDays, bishopDaysBefore: a.bishopDaysBefore, contactPhone: a.contactPhone, reason: a.reason }),
+    setAutoReminders: (db, ctx, a) => RM.setAuto(db, ctx, { enabled: a.enabled, regularEveryDays: a.regularEveryDays, adminAfterDays: a.adminAfterDays, bishopDaysBefore: a.bishopDaysBefore, contactPhone: a.contactPhone, bishopListDate: a.bishopListDate, reason: a.reason }),
     setReminderDates: (db, ctx, a) => RM.setDates(db, ctx, { shareOutDate: a.shareOutDate, deadline: a.deadline, loanDeadlines: a.loanDeadlines, reason: a.reason })
   };
   /* FINAL SOB rule: material or exceptional financial actions are INITIATED by the Super Admin but only take effect when a DIFFERENT person, the Chairperson, approves.
@@ -7644,8 +7671,9 @@ add("Pay from savings", G.can(c, "loan.repay") && loan.status === "Active" && !l
       { name: "a", label: "Tell the member their name goes to Church Administration after (days with no payment)", type: "number", value: a.adminAfterDays, inputmode: "numeric" },
       { name: "b", label: "Serious reminder about the Bishop when this many days (or fewer) remain before the deadline", type: "number", value: a.bishopDaysBefore, inputmode: "numeric" },
       { name: "tel", label: "Chairperson's number members should call (shown in the serious reminder)", type: "tel", value: a.contactPhone || "", inputmode: "tel" },
+      { name: "ld", label: "Date the list of unpaid members goes to the Bishop (overdue messages count down to it)", type: "date", value: a.bishopListDate || "" },
       { name: "reason", label: "Reason / authority (e.g. committee decision and date)" }],
-      act(async (f) => commit("setAutoReminders", { enabled: f.enabled === "true", regularEveryDays: Number(f.r), adminAfterDays: Number(f.a), bishopDaysBefore: Number(f.b), contactPhone: f.tel, reason: f.reason })), "Send to the Chairperson"); };
+      act(async (f) => commit("setAutoReminders", { enabled: f.enabled === "true", regularEveryDays: Number(f.r), adminAfterDays: Number(f.a), bishopDaysBefore: Number(f.b), bishopListDate: f.ld || "", contactPhone: f.tel, reason: f.reason })), "Send to the Chairperson"); };
     const receiptForm = () => Form("Automatic SMS receipts to members", [
       { type: "note", text: "When ON, every successful transaction sends the member one short SMS: the amount, the new savings balance and, if they have an active loan, the loan balance. Withdrawals are sent only after the Chairperson has approved them. Imported or historical entries never send a receipt. Nothing is sent unless the SMS gateway is live. Changes need the Chairperson's approval and are recorded." },
       { name: "enabled", label: "Automatic SMS receipts", options: [{ value: "true", label: "ON" }, { value: "false", label: "OFF" }], value: String(RM.getReceipts(st.db).enabled) },
