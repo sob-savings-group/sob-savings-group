@@ -4971,13 +4971,12 @@
   function nextOpening(s, copy) { return ["Opening savings FY" + s.year + "/" + (Number(s.year) + 1), copy === "admin" || copy === "final" ? "" : "UGX " + num(s.projected ? s.projected.left : s.closing)]; }   // the Administration copy leaves it EMPTY: the member writes their own figure when returning it
   function noteLines(s, copy) {
     const out = [];
-    if (copy === "admin") out.push(["ret", "Please return this copy to the Treasurer, signed, with your opening savings written in the box above."]);
-    if (s.loans.length) out.push(["owes", "Loan still owed after the share-out: " + s.loans.map((l) => l.id + " UGX " + num(l.owed)).join("; ") + ". It stays payable."]);
-    if (s.guarantees.length) out.push(["guar", "Guarantor: your savings of UGX " + num(s.guarantees.reduce((a, g) => a + g.amount, 0)) + " stay in the account for " + s.guarantees.map((g) => g.loanId + (g.borrower ? " (" + g.borrower + ")" : "") + " UGX " + num(g.amount)).join("; ") + " until repayments release them."]);
-    if (!s.subscriptionPaid && !(s.projected && s.projected.subscription > 0 && !s.projected.subUnpaid)) out.push(["unpaid", "The annual subscription (UGX " + num(s.subscriptionAmount) + ") for " + s.year + " is not yet fully paid."]);
-    return out.map((x) => x[1]);
+    if (s.guarantees.length) out.push("Guarantor: UGX " + num(s.guarantees.reduce((a, g) => a + g.amount, 0)) + " of your savings stays in the account until repayments release it.");
+    if (!s.subscriptionPaid && !(s.projected && s.projected.subscription > 0 && !s.projected.subUnpaid)) out.push("Subscription UGX " + num(s.subscriptionAmount) + " for " + s.year + " is not yet fully paid.");
+    return out;
   }
-  const ackText = (s, copy) => copy === "final" ? "I confirm that I have received the cash of UGX " + num(s.projected ? s.projected.payout : s.paidOut) + " for my Financial Year " + s.year + " share-out" + (s.shareOutDate ? " of " + D.toDisplay(s.shareOutDate) : "") + ", and that my opening savings for FY" + s.year + "/" + (Number(s.year) + 1) + " are as I have written above." : "I acknowledge that I have received UGX " + num(s.projected ? s.projected.payout : s.paidOut) + " as my share-out" + (s.shareOutDate ? " of " + D.toDisplay(s.shareOutDate) : "") + " for Financial Year " + s.year + ", and that the entries above are correct.";
+  const owedText = (s) => s.loans.length ? " I declare that I still owe " + s.loans.map((l) => l.id + " UGX " + num(l.owed)).join("; ") + " and that this loan is true and payable." : "";
+  const ackText = (s, copy) => copy === "final" ? "I confirm that I have received the cash of UGX " + num(s.projected ? s.projected.payout : s.paidOut) + " for my Financial Year " + s.year + " share-out" + (s.shareOutDate ? " of " + D.toDisplay(s.shareOutDate) : "") + ", and that my opening savings for FY" + s.year + "/" + (Number(s.year) + 1) + " are as I have written above." + owedText(s) : "I acknowledge that I have received UGX " + num(s.projected ? s.projected.payout : s.paidOut) + " as my share-out" + (s.shareOutDate ? " of " + D.toDisplay(s.shareOutDate) : "") + " for Financial Year " + s.year + ", and that the entries above are correct." + owedText(s);
   const RIB = { member: "MEMBER COPY", admin: "ADMINISTRATION COPY - RETURN", final: "FINAL COPY" }, cashOf = (s) => ["Cash received", "UGX " + num(s.projected ? s.projected.payout : s.paidOut)];
   const sigLabels = (copy) => ["Member signature", "Date", copy === "admin" ? "Paid by (officer)" : "Officer signature"];
   const refText = (s, showId) => (showId === false ? "Final statement " + s.year : s.ref) + (s.closed ? "" : " - year still open: not final");
@@ -5034,7 +5033,7 @@
       '<p style="margin-top:6mm">Final copy, Financial Year ' + year + ". Each member confirms the cash received and writes the opening savings for " + nxt + ' in the box, then signs. Chairperson ' + esc(contacts().split("|")[0].replace("Chairperson", "").trim()) + " | " + esc(contacts().split("|")[1] ? contacts().split("|")[1].trim() : "") + "</p>";
     return B.brandedPage ? B.brandedPage("Final copy - cash received, FY" + year, body, Object.assign({ period: (o.date && o.date > D.todayISO() ? "Payout date " + D.toDisplay(o.date) : "As at " + D.toDisplay(D.todayISO())), generated: D.toDisplay(D.todayISO()) }, o.meta || {})) : body;
   }
-  return { slip, all, render, pdfModel, registerHTML, QUARTER_ROWS };
+  return { slip, all, render, pdfModel, registerHTML, QUARTER_ROWS, _ackText: ackText };
 });
 
 
@@ -6868,11 +6867,17 @@ window.SOBMember = function (E) {
     }, 30)));
   }
   /* Share the PDF itself on WhatsApp (or any app): the phone's share sheet takes the file; where that is not available the PDF is saved and WhatsApp opens with a short message to attach it to. */
-  async function sharePdf(bytes, name, text) {
-    try { const f = new File([bytes], name, { type: "application/pdf" }); if (navigator.canShare && navigator.canShare({ files: [f] })) { await navigator.share({ files: [f], title: name.replace(/\.pdf$/i, "").replace(/_/g, " "), text }); return; } } catch (e) { if (e && e.name === "AbortError") return; }
-    window.SOB.pdf.save(bytes, name); toast("PDF saved. Attach it in WhatsApp."); waSend(text + " (PDF attached separately)");
+  /* The phone only opens its share sheet from a fresh tap, and building a big PDF takes a moment: so the PDF is built first, then one more tap ("Send now") shares it. */
+  function sharePdf(bytes, name, text) {
+    let f = null; try { f = new File([bytes], name, { type: "application/pdf" }); } catch (e) {}
+    const can = !!(f && navigator.canShare && navigator.canShare({ files: [f] }));
+    const msg = h("p", { class: "mute" }, can ? "Your PDF is ready. Tap Send now and choose WhatsApp." : "Your PDF is ready. Save it, then open WhatsApp and attach it.");
+    const m = Modal("PDF ready", h("div", null, msg, h("div", { class: "row" },
+      can ? h("button", { class: "primary", id: "share-now", onclick: async () => { try { await navigator.share({ files: [f], title: name.replace(/\.pdf$/i, "").replace(/_/g, " "), text }); m.close(); } catch (e) { if (e && e.name === "AbortError") return; msg.textContent = "Sharing was blocked here. Use Save PDF, then attach it in WhatsApp."; } } }, "Send now") : null,
+      h("button", { id: "share-save", onclick: () => { window.SOB.pdf.save(bytes, name); toast("PDF saved."); } }, "Save PDF"),
+      h("a", { class: "btn", id: "share-wa", href: "https://wa.me/?text=" + encodeURIComponent(shownText(text)), target: "_blank", rel: "noopener", style: "text-decoration:none;display:inline-block;padding:10px 16px" }, "Open WhatsApp"))));
   }
-  const shareReport = (rep, period) => Busy.run("Preparing the PDF…", () => new Promise((res) => setTimeout(async () => { try { const f = reportPdf(rep, period); await sharePdf(f.bytes, f.name, (rep.title || "SOB report") + " - Sons of Bethel Savings Group"); } catch (e) { toast("Could not share: " + (e && e.message || e), true); } res(); }, 30)));
+  const shareReport = (rep, period) => Busy.run("Preparing the PDF…", () => new Promise((res) => setTimeout(() => { try { const f = reportPdf(rep, period); sharePdf(f.bytes, f.name, (rep.title || "SOB report") + " - Sons of Bethel Savings Group"); } catch (e) { toast("Could not share: " + (e && e.message || e), true); } res(); }, 30)));
   /* ONE "Export / Share" button for authorised officers (Super Admin, Chairperson, Treasurer): PDF, print, WhatsApp and CSV live inside it. Members and view-only roles never see it; the permission is report.export. */
   const canExport = () => !!st.user && isStaff() && G.can(ctx(), "report.export");
   function exportMenu(o) {
