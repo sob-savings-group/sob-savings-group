@@ -19,4 +19,17 @@ t("a member's FY2026 statement opens clean and does not include the share-out of
   const s5 = ST.memberAccount(db, "M1", { from: "2024-12-01", to: "2025-12-21" }, { today: "2026-11-18", internal: true }); assert.strictEqual(s5.savings.shareOuts, 100); assert.strictEqual(s5.savings.deposits, 100);
 });
 t("a custom date range that starts on the share-out day is exactly what was typed (the rule applies only to financial years)", () => { const r = RC.run(mkdb(), "withdrawals", { from: "2025-12-21", to: "2026-11-18" }, "2026-11-18"); assert.ok(dates(r).includes("21/12/2025")); });
+/* The year before is NOT registered (the first year on the platform): the settlement of last year's share-out, dated the day FY2026 opens, must not appear in any FY2026 report or statement, and no running figure may start from last year's savings. */
+const mkdb2 = () => ({ members: [{ id: "M1", name: "Robert", status: "Active" }], yearCycles: [{ year: 2026, openedDate: "2025-12-21", closedDate: null, status: "Open" }],
+  transactions: [tx("old", "2025-06-01", "Savings", 25000, "M1"), tx("off", "2025-12-21", "Savings Offset", 25000, "M1"), Object.assign(tx("hlr", "2025-12-21", "Historical Loan Repayment", 25000, "M1"), { sourceRef: "OFFSET|HLN-1" }),
+    tx("s1", "2026-01-04", "Savings", 10000, "M1"), tx("s2", "2026-01-25", "Savings", 20000, "M1")], loans: [], approvalRequests: [], auditLog: [] });
+t("FY2026 ledger (first registered year): no entry of the 21 Dec 2025 settlement, and running savings start from nothing", () => {
+  const r = RC.run(mkdb2(), "ledger", { year: 2026, memberId: "M1" }, "2026-12-13");
+  assert.deepStrictEqual(r.rows.map((x) => x.entry), ["s1", "s2"], "only FY2026's own entries"); assert.deepStrictEqual(r.rows.map((x) => x.savingsAfter), [10000, 30000]);
+});
+t("FY2026 statement: only its own entries, a running balance of its own, no year before", () => {
+  const st = ST.memberAccount(mkdb2(), "M1", { from: "2025-12-21", to: "2026-12-13" }, { today: "2026-12-13", internal: true });
+  assert.strictEqual(st.savings.offsets, 0); assert.strictEqual(st.savings.deposits, 30000); assert.strictEqual(st.years.length, 1); assert.deepStrictEqual(st.transactions.map((x) => x.balance), [10000, 30000]); assert.strictEqual(st.reserve.carried.length, 0);
+});
+t("the lifetime view is unchanged: all entries and the full running balance", () => { const r = RC.run(mkdb2(), "ledger", { memberId: "M1" }, "2026-12-13"); assert.ok(r.rows.some((x) => x.entry === "off")); assert.strictEqual(r.rows[r.rows.length - 1].savingsAfter, 30000); });
 console.log(n + " financial-year boundary tests passed");

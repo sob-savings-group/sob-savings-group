@@ -103,7 +103,9 @@
     return mk("Cash Position", ["line", "moneyIn", "moneyOut", "balance"], { line: "Line", moneyIn: "Money in (UGX)", moneyOut: "Money out (UGX)", balance: "Cash (UGX)" }, rows, { totals: { cashAtTheStart: open, cashAtTheEnd: run } }); });
   def("Accounts", "ledger", "General Ledger", "Every entry in date order, with the effect on cash, savings and loans.", ["period", "member"], (db, f, p) => {
     let cash = 0, sv = 0, rows = []; const all = live(db).slice().sort(byDate);
-    all.forEach((t) => { const e = L.classifyTransaction(t); if (f.memberId && t.memberId === f.memberId && effDate(p, t) <= p.to) sv += e.savings; if (p.from && effDate(p, t) < p.from) { cash += e.cashflow; return; } if (effDate(p, t) > p.to) return; cash += e.cashflow;
+    /* a financial year is INDEPENDENT: nothing of the year before is listed, and the running savings and cash start from nothing on its first day */
+    all.forEach((t) => { const e = L.classifyTransaction(t), before = (p.from && effDate(p, t) < p.from) || (p.fy && p.fyOpened && p.from === p.fyOpened && t.date === p.fyOpened && L.settlesClosingYear(t));
+      if (f.memberId && t.memberId === f.memberId && effDate(p, t) <= p.to && !(p.fy && before)) sv += e.savings; if (before) { if (!p.fy) cash += e.cashflow; return; } if (effDate(p, t) > p.to) return; cash += e.cashflow;
       if (f.memberId && t.memberId !== f.memberId) return;
       rows.push({ savingsAfter: sv, date: kd(t.date), entry: t.id, member: t.memberId ? nm(db, t.memberId) : "Group", type: t.type, details: t.purpose || "", moneyIn: e.cashflow > 0 ? e.cashflow : 0, moneyOut: e.cashflow < 0 ? -e.cashflow : 0, savings: e.savings, loan: e.loan, cash }); });
     const cols = ["date", "entry", "member", "type", "details", "moneyIn", "moneyOut", "savings", "loan"].concat(f.memberId ? ["savingsAfter"] : ["cash"]);

@@ -234,9 +234,9 @@ t("AUTO: regular reminder, then Church Administration after 3 days unpaid, then 
   assert.equal(auto(db, "2026-11-12", g).sent.length, 0, "only 2 days after the first reminder");
   assert.equal(auto(db, "2026-11-13", g).sent[0].stage, "ADMIN"); assert.equal(auto(db, "2026-11-14", g).sent.length, 0, "the Church Administration notice goes once");
   assert.equal(auto(db, "2026-11-21", g).sent.length, 0, "3 days before the deadline: not yet the Bishop stage");
-  assert.equal(auto(db, "2026-11-22", g).sent.length, 0, "Sunday: nothing goes out"); assert.equal(auto(db, "2026-11-23", g).sent[0].stage, "BISHOP", "Monday: the Bishop notice still goes (1 day before the deadline)"); assert.equal(auto(db, "2026-11-24", g).sent.length, 0, "the Bishop notice goes once"); assert.equal(auto(db, "2026-11-25", g).sent.length, 0, "after the deadline officers follow up");
-  assert.equal(sent.length, 3); sent.forEach((m) => assert.ok(m.body.length <= 160 && (m.body.length <= 54 || /Bishop/.test(m.body)) && /^SOB-001: /.test(m.body), m.body)); assert.match(sent[1].body, /Church Admin/); assert.match(sent[2].body, /Bishop/);
-  const recs = db.reminders.filter((r) => r.auto); assert.deepEqual(recs.map((r) => r.stage), ["REGULAR", "ADMIN", "BISHOP"]); assert.ok(recs.every((r) => r.deadline === "2026-11-24" && r.delivery === "SMS_ACCEPTED" && /Church Administration/.test(r.body)));
+  assert.equal(auto(db, "2026-11-22", g).sent.length, 0, "Sunday: nothing goes out"); assert.equal(auto(db, "2026-11-23", g).sent[0].stage, "BISHOP", "Monday: the Bishop notice still goes (1 day before the deadline)"); assert.equal(auto(db, "2026-11-24", g).sent.length, 0, "the Bishop notice goes once"); assert.equal(auto(db, "2026-11-25", g).sent[0].stage, "OVERDUE", "after the deadline the overdue messages start");
+  assert.equal(sent.length, 4); sent.slice(0, 3).forEach((m) => assert.ok(m.body.length <= 160 && (m.body.length <= 54 || /Bishop/.test(m.body)) && /^SOB-001: /.test(m.body), m.body)); assert.match(sent[1].body, /Church Admin/); assert.match(sent[2].body, /Bishop/);
+  const recs = db.reminders.filter((r) => r.auto); assert.deepEqual(recs.map((r) => r.stage), ["REGULAR", "ADMIN", "BISHOP", "OVERDUE"]); assert.ok(recs.slice(0, 3).every((r) => r.deadline === "2026-11-24" && r.delivery === "SMS_ACCEPTED" && /Church Administration/.test(r.body)));
   assert.ok(db.auditLog.filter((a) => a.entityType === "AutoReminderRun").length >= 3 && db.auditLog.some((a) => a.entityType === "Reminder" && a.action === "Prepared"));
 });
 t("AUTO daily: every day brings a different SMS that counts down to the deadline (24 Nov), with the two notices on their own days", () => {
@@ -246,7 +246,14 @@ t("AUTO daily: every day brings a different SMS that counts down to the deadline
   assert.deepEqual(stages, ["REGULAR", "REGULAR", "ADMIN", "BISHOP", "REGULAR"]); const sun = auto(db, "2026-11-22", g); assert.equal(sun.sent.length, 0, "Sunday 22 Nov: nothing is sent"); assert.match(sun.note, /Sunday/);
   assert.equal(new Set(sent.map((m) => m.body)).size, 5, "six different texts: " + sent.map((m) => m.body).join(" | ")); sent.forEach((m) => assert.ok(m.body.length <= 160 && (m.body.length <= 54 || /Bishop/.test(m.body)) && /^SOB-001: /.test(m.body), m.body));
   assert.match(sent[0].body, /5 days left/); assert.match(sent[1].body, /4 days left/); assert.match(sent[3].body, /Bishop/); assert.match(sent[4].body, /today/i);
-  assert.equal(auto(db, "2026-11-25", g).sent.length, 0, "after the deadline officers follow up"); });
+  assert.equal(auto(db, "2026-11-25", g).sent[0].stage, "OVERDUE", "after the deadline the overdue messages start"); });
+t("AUTO overdue: two SMS a day (morning and evening), each different and firmer, counting down to the Bishop list; none on Sunday; each is one SMS with the SOB ID", () => {
+  const { db } = autoWorld(), { g, sent } = gw(true); const rs = run(db, "Admin", "2026-11-18", "setReminderSettings", { minIntervalDays: 1, reason: "daily (test)" }); if (rs.pendingApproval) run(db, "Chairperson", "2026-11-18", "approveRequest", { id: rs.requestId });
+  setAuto(db, "2026-11-25", { enabled: true, contactPhone: "0700111222", bishopListDate: "2026-11-29" });
+  ["2026-11-25", "2026-11-26", "2026-11-27", "2026-11-28"].forEach((d) => { assert.equal(auto(db, d, g).sent[0].stage, "OVERDUE", d + " morning"); { const r2 = auto(db, d, g); assert.ok(r2.sent[0], JSON.stringify(r2.skipped)); assert.equal(r2.sent[0].stage, "OVERDUE"); } assert.equal(auto(db, d, g).sent.length, 0, d + ": no third message"); });
+  assert.equal(sent.length, 8); assert.equal(new Set(sent.map((m) => m.body)).size, 8, sent.map((m) => m.body).join(" | ")); sent.forEach((m) => assert.ok(m.body.length <= 160 && /SOB-001/.test(m.body), m.body));
+  assert.match(sent[0].body, /No more excuses/); assert.match(sent[5].body, /FINAL WARNING.*Sunday/); assert.match(sent[6].body, /Last chance/); assert.match(sent[7].body, /Final call/); assert.match(sent[5].body, /0700111222/);
+  assert.equal(auto(db, "2026-11-29", g).sent.length, 0, "Sunday: nothing goes out"); });
 t("AUTO: someone who has paid since the first reminder skips the Church Administration notice; a loan paid in full is not messaged again", () => {
   const { db, l } = autoWorld(), { g, sent } = gw(true); setAuto(db, "2026-11-10", { enabled: true }); auto(db, "2026-11-10", g);
   run(db, "Admin", "2026-11-12", "repayLoan", { loanId: l.id, amount: 10000, date: "2026-11-12" }); assert.equal(auto(db, "2026-11-13", g).sent.length, 0, "no Church Administration notice for someone who has been paying");

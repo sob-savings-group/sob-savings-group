@@ -13,7 +13,7 @@ window.SOBMember = function (E) {
   /* the statement period the member chose: the list, the opening/closing balances and the PDF all use it */
   const MP_KEYS = ["all", "year", "lastYear", "lastMonth", "custom"], MP = () => D.presetOptions(today(), S.fy.table(st.db)).filter((x) => MP_KEYS.includes(x[0]));
   const stmtPeriod = () => { const p = st.stmtPeriod; if (!p || p.key === "all") return D.presetPeriod("all", today()); return p.key === "custom" ? p : D.presetPeriod(p.key, today(), S.fy.table(st.db)); };
-  const history = () => { const p = stmtPeriod(); return L.memberLifetimeHistory(st.db, me(), { from: p.from, to: p.to }).slice().reverse(); };
+  const history = () => { const p = stmtPeriod(); return L.memberLifetimeHistory(st.db, me(), { from: p.from, to: p.to, fy: p.fy, fyOpened: p.fyOpened, fyClosed: p.fyClosed }).slice().reverse(); };
   /* a member with no loan and no guarantee never sees anything about loans */
   const hasLoanLife = () => myLoans().length > 0 || (st.db.guarantees || []).some((g) => g.guarantorId === me() && ["Requested", "Active"].includes(g.status));
   const showHeld = (pos) => pos.committed > 0 || hasLoanLife();

@@ -138,14 +138,15 @@
   const TYPE_LABEL = { Savings: "Savings deposit", Withdraw: "Withdrawal", Profit: "Profit share", "Loan Disbursement": "Loan paid out", "Loan Repayment": "Loan repayment", Subscription: "Annual subscription", "Share-Out": "December share-out", "Bank Charge": "Bank charge", Penalty: "Penalty" };
   /* A member-friendly, filing-quality statement: plain wording, running savings balance, and the three positions at the top. */
   function memberStatementPrint(db, memberId, period) {
-    const asOf = (period && period.to) || dates.todayISO(), from = (period && period.from) || "", h = L.memberLifetimeHistory(db, memberId, period && (period.from || period.to) ? { from, to: asOf } : null).filter((t) => t.date <= asOf), pos = L.memberPositionAsAt(db, memberId, asOf);
+    const asOf = (period && period.to) || dates.todayISO(), from = (period && period.from) || "", h = L.memberLifetimeHistory(db, memberId, period && (period.from || period.to) ? { from, to: asOf, fy: period.fy, fyOpened: period.fyOpened, fyClosed: period.fyClosed } : null).filter((t) => t.date <= asOf), pos = L.memberPositionAsAt(db, memberId, asOf);
     const dd = Object.assign({}, db, { transactions: (db.transactions || []).filter((t) => t.date <= asOf) });
     const owed = L.activeLoansAsAt(dd, asOf).filter((l) => l.memberId === memberId).reduce((a, l) => a + Math.max(0, L.loanOutstanding(l, dd, asOf)), 0);
     const cols = ["Date", "Transaction", "Details", "Amount", "Effect on savings", "Savings balance"];
     const rows = h.map((t) => ({ Date: dates.toDisplay(t.date), Transaction: TYPE_LABEL[t.type] || t.type, Details: t.purpose && t.purpose !== t.type ? t.purpose : "", Amount: Number(t.amount), "Effect on savings": L.classifyTransaction(t).savings, "Savings balance": t.runningSavings, _open: { kind: "entry", id: t.id } }));
     const rep = R("Savings statement — " + name(db, memberId) + " (" + memberId + ")", cols, rows, {});
     rep.period = from ? dates.longDate(from) + " – " + dates.longDate(asOf) : (period && period.to ? "As at " + dates.longDate(asOf) : undefined);
-    rep.summary = (from ? [["Savings brought forward on " + dates.longDate(from), L.memberSavingsAsOf(db, memberId, dates.addDays(from, -1))]] : []).concat([["Total savings" + (period && period.to ? " (as at " + dates.longDate(asOf) + ")" : ""), pos.savings], ["Held for loans you guarantee", pos.committed], ["Available to you", pos.available]]).concat(owed ? [["Loan owed", owed]] : []).concat(fyLines(db, memberId, asOf));
+    const own = !!(period && period.fy);   // a financial year stands alone: no figure of the year before
+    rep.summary = (from && !own ? [["Savings brought forward on " + dates.longDate(from), L.memberSavingsAsOf(db, memberId, dates.addDays(from, -1))]] : []).concat([["Total savings" + (period && period.to ? " (as at " + dates.longDate(asOf) + ")" : ""), pos.savings], ["Held for loans you guarantee", pos.committed], ["Available to you", pos.available]]).concat(owed ? [["Loan owed", owed]] : []).concat(own ? [] : fyLines(db, memberId, asOf));
     rep.position = pos; rep.hideTotals = true; return rep;
   }
   /* Financial-year lines for a statement: each year is bounded by the actual share-outs, and what was not withdrawn carries forward. */

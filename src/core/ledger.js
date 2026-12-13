@@ -210,6 +210,9 @@
     };
   }
 
+  /* SOB boundary rule: on a share-out day D, the share-out, any withdrawal, the rounding to the reserve, the subscription taken at the share-out and a loan settled from savings
+     belong to the year that is CLOSING; every other entry dated D belongs to the NEW year. A financial-year report must never carry a single line of the year before. */
+  const settlesClosingYear = (t) => ["Share-Out", "Withdraw", "Reserve Rounding", "Savings Offset"].includes(t.type) || !!t.deductedAtShareOut || /^OFFSET\|/.test(String(t.sourceRef || ""));
   /* Filter by period, always derived from dates — years are a filter, never a storage boundary. */
   function inPeriod(t, p) {
     if (!p) return true;
@@ -217,16 +220,17 @@
     if (p.quarter && dates.quarterOf(t.date) !== p.quarter) return false;
     if (p.from && t.date < p.from) return false;
     if (p.to && t.date > p.to) return false;
-    /* SOB boundary rule: on a share-out day D, the share-out and any withdrawal belong to the year that is CLOSING; every other entry dated D belongs to the NEW year. */
-    if (p.fy) { const settle = t.type === "Share-Out" || t.type === "Withdraw";
+    if (p.fy) { const settle = settlesClosingYear(t);
       if (p.fyOpened && p.from === p.fyOpened && t.date === p.fyOpened && settle) return false;
       if (p.fyClosed && p.to === p.fyClosed && t.date === p.fyClosed && !settle) return false; }
     return true;
   }
+  /* A financial-year period (p.fy) is INDEPENDENT: its running savings start at nothing on the first day and count only that year's own entries. Any other period keeps the lifetime running balance. */
   function memberLifetimeHistory(db, memberId, period) {
-    let run = 0;
+    let run = 0; const own = !!(period && period.fy);
     return txOfMember(db, memberId).slice()
       .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))
+      .filter((t) => !own || inPeriod(t, period))
       .map((t) => { run += classifyTransaction(t).savings; return { ...t, runningSavings: run }; })
       .filter((t) => inPeriod(t, period));
   }
@@ -241,7 +245,7 @@
   const eligibleForDistribution = (db, memberId, asOf) => !memberHasOutstandingLoan(db, memberId, asOf);
 
   return {
-    RESTORE_WINDOW_HOURS, NOT_BOOKED, effectiveAsOf, isCounted, activeTransactions, indexed, txOfLoan, txOfMember, activeLoans, classifyTransaction, withinRestoreWindow,
+    RESTORE_WINDOW_HOURS, NOT_BOOKED, settlesClosingYear, effectiveAsOf, isCounted, activeTransactions, indexed, txOfLoan, txOfMember, activeLoans, classifyTransaction, withinRestoreWindow,
     loanGraceMonths, loanMonthsAfterGrace, loanInterestLocked, loanAccumulatedInterest, loanTotalPenalties, loanPayable, loanTotalRepaid, loanOutstanding,
     POLICY_DEFAULTS, getPolicy, confirmedAllocation, loanRepaymentSplit, REPAYMENT_RULE, guaranteeRemaining, liveGuarantee, memberCommitted, memberAvailable, memberPosition, loanInterestPosition,
     memberSavings, activeLoansAsAt, guaranteeRemainingAsOf, memberCommittedAsOf, memberSavingsAsOf, memberVerifiedSavingsAsOf, cycleStartAsOf, memberPositionAsAt, memberHasOutstandingLoan, computeGroupTotals, inPeriod, memberLifetimeHistory,

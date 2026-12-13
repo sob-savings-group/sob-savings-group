@@ -17,11 +17,12 @@
 
   /* The financial year a ledger entry belongs to. Null only when no years are registered yet. */
   /* a savings offset against a loan, and its matching loan repayment, recorded on the share-out day, settle the year that ends that day (they are not new-year activity) */
-  const isOffsetPair = (t) => t.type === "Savings Offset" || /^OFFSET\|/.test(String(t.sourceRef || ""));
   function yearOfEntry(db, t, tb) {
-    tb = tb || table(db); if (!tb.length) return null; const d = t.date;
+    tb = tb || table(db); if (!tb.length) return null; const d = t.date, settle = L.settlesClosingYear(t);
     for (const c of tb) {
-      const inside = d >= c.openedDate && (!c.closedDate || d < c.closedDate), settles = !!c.closedDate && d === c.closedDate && (SETTLEMENT.includes(t.type) || !!t.deductedAtShareOut || isOffsetPair(t));
+      /* settlement entries dated on the day a year OPENED close the year before it (registered or not): they are never part of the new year */
+      if (d === c.openedDate && settle) { const prev = tb.filter((x) => x.year < c.year).pop(); return prev ? prev.year : c.year - 1; }
+      const inside = d >= c.openedDate && (!c.closedDate || d < c.closedDate), settles = !!c.closedDate && d === c.closedDate && settle;
       if (inside || settles) return c.year;
     }
     return d < tb[0].openedDate ? tb[0].year : tb[tb.length - 1].year;
