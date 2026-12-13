@@ -110,7 +110,7 @@
         if (tr.closest("table") !== t) return;
         const head = !!tr.closest("thead") || (tr.children.length && Array.from(tr.children).every((c) => c.tagName === "TH") && t.classList.contains("d")), cells = [];
         Array.from(tr.children).forEach((c) => { const cl = c.className || ""; cells.push({ runs: runsOf(c, c.tagName === "TH" || head || /\btot\b/.test(tr.className || "")), neg: /\bneg\b/.test(cl), num: /\bn\b/.test(cl), span: Number(c.getAttribute("colspan")) || 1, th: c.tagName === "TH" }); });
-        if (cells.length) rows.push({ head, cells, cls: tr.className || "" });
+        if (cells.length) rows.push({ head, cells, cls: tr.className || "", minh: Number(tr.getAttribute("data-minh")) || 0 });
       });
       return rows;
     }
@@ -126,7 +126,7 @@
       else { const rem = CW - sumM, want = nat.map((n, i) => n - min[i]), sw = want.reduce((a, b) => a + b, 0) || 1; wd = min.map((m, i) => m + (rem * want[i]) / sw); }
       if (typeof window !== "undefined" && window.PDFDBG) console.log("W", JSON.stringify({nat,min,wd,CW}));
       const xs = [ML]; wd.forEach((w) => xs.push(xs[xs.length - 1] + w));
-      const lay = rows.map((r) => { let ci = 0; const cs = r.cells.map((c) => { const w = xs[ci + c.span] - xs[ci] - 2 * pad, lines = wrap(c.runs, w, size); const o = { c, ci, lines, x: xs[ci], w: xs[ci + c.span] - xs[ci] }; ci += c.span; return o; }); return { r, cs, h: Math.max.apply(null, cs.map((o) => o.lines.length)) * size * 1.3 + 2 * 2.6 }; });
+      const lay = rows.map((r) => { let ci = 0; const cs = r.cells.map((c) => { const w = xs[ci + c.span] - xs[ci] - 2 * pad, lines = wrap(c.runs, w, size); const o = { c, ci, lines, x: xs[ci], w: xs[ci + c.span] - xs[ci] }; ci += c.span; return o; }); return { r, cs, h: Math.max(r.minh || 0, Math.max.apply(null, cs.map((o) => o.lines.length)) * size * 1.3 + 2 * 2.6) }; });
       const headRows = lay.filter((l) => l.r.head);
       const drawRow = (l, idx) => {
         if (l.r.head) rect(ML, y, CW, l.h, HEADBG); else if (/\btot\b/.test(l.r.cls)) rect(ML, y, CW, l.h, "#eef2f9"); else if (idx % 2 === 1) rect(ML, y, CW, l.h, ZEBRA);

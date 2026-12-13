@@ -60,13 +60,12 @@
   function nextOpening(s, copy) { return ["Opening savings FY" + s.year + "/" + (Number(s.year) + 1), copy === "admin" || copy === "final" ? "" : "UGX " + num(s.projected ? s.projected.left : s.closing)]; }   // the Administration copy leaves it EMPTY: the member writes their own figure when returning it
   function noteLines(s, copy) {
     const out = [];
-    if (copy === "admin") out.push(["ret", "Please return this copy to the Treasurer, signed, with your opening savings written in the box above."]);
-    if (s.loans.length) out.push(["owes", "Loan still owed after the share-out: " + s.loans.map((l) => l.id + " UGX " + num(l.owed)).join("; ") + ". It stays payable."]);
-    if (s.guarantees.length) out.push(["guar", "Guarantor: your savings of UGX " + num(s.guarantees.reduce((a, g) => a + g.amount, 0)) + " stay in the account for " + s.guarantees.map((g) => g.loanId + (g.borrower ? " (" + g.borrower + ")" : "") + " UGX " + num(g.amount)).join("; ") + " until repayments release them."]);
-    if (!s.subscriptionPaid && !(s.projected && s.projected.subscription > 0 && !s.projected.subUnpaid)) out.push(["unpaid", "The annual subscription (UGX " + num(s.subscriptionAmount) + ") for " + s.year + " is not yet fully paid."]);
-    return out.map((x) => x[1]);
+    if (s.guarantees.length) out.push("Guarantor: UGX " + num(s.guarantees.reduce((a, g) => a + g.amount, 0)) + " of your savings stays in the account until repayments release it.");
+    if (!s.subscriptionPaid && !(s.projected && s.projected.subscription > 0 && !s.projected.subUnpaid)) out.push("Subscription UGX " + num(s.subscriptionAmount) + " for " + s.year + " is not yet fully paid.");
+    return out;
   }
-  const ackText = (s, copy) => copy === "final" ? "I confirm that I have received the cash of UGX " + num(s.projected ? s.projected.payout : s.paidOut) + " for my Financial Year " + s.year + " share-out" + (s.shareOutDate ? " of " + D.toDisplay(s.shareOutDate) : "") + ", and that my opening savings for FY" + s.year + "/" + (Number(s.year) + 1) + " are as I have written above." : "I acknowledge that I have received UGX " + num(s.projected ? s.projected.payout : s.paidOut) + " as my share-out" + (s.shareOutDate ? " of " + D.toDisplay(s.shareOutDate) : "") + " for Financial Year " + s.year + ", and that the entries above are correct.";
+  const owedText = (s) => s.loans.length ? " I declare that I still owe " + s.loans.map((l) => l.id + " UGX " + num(l.owed)).join("; ") + " and that this loan is true and payable." : "";
+  const ackText = (s, copy) => copy === "final" ? "I confirm that I have received the cash of UGX " + num(s.projected ? s.projected.payout : s.paidOut) + " for my Financial Year " + s.year + " share-out" + (s.shareOutDate ? " of " + D.toDisplay(s.shareOutDate) : "") + ", and that my opening savings for FY" + s.year + "/" + (Number(s.year) + 1) + " are as I have written above." + owedText(s) : "I acknowledge that I have received UGX " + num(s.projected ? s.projected.payout : s.paidOut) + " as my share-out" + (s.shareOutDate ? " of " + D.toDisplay(s.shareOutDate) : "") + " for Financial Year " + s.year + ", and that the entries above are correct." + owedText(s);
   const RIB = { member: "MEMBER COPY", admin: "ADMINISTRATION COPY - RETURN", final: "FINAL COPY" }, cashOf = (s) => ["Cash received", "UGX " + num(s.projected ? s.projected.payout : s.paidOut)];
   const sigLabels = (copy) => ["Member signature", "Date", copy === "admin" ? "Paid by (officer)" : "Officer signature"];
   const refText = (s, showId) => (showId === false ? "Final statement " + s.year : s.ref) + (s.closed ? "" : " - year still open: not final");
@@ -86,7 +85,7 @@
   }
   /* the same statements as plain data for the PDF file (no HTML): { title, perPage, slips: [ { copy, ribbon, ... } ] } in printing order */
   function pdfModel(db, year, o) {
-    o = o || {}; const list = all(db, year, o.ids, o.date), copies = (o.copies && o.copies.length ? o.copies : ["member", "admin", "final"]), per = Number(o.perPage) === 1 ? 1 : 4, slips = [];
+    o = o || {}; const list = all(db, year, o.ids, o.date), copies = (o.copies && o.copies.length ? o.copies : ["member", "admin"]), per = Number(o.perPage) === 1 ? 1 : 4, slips = [];
     const one = (s, cp) => ({ copy: cp, ribbon: RIB[cp], heading: "Final statement - Financial Year " + s.year, contact: contacts(), name: s.name, idLine: [o.showId === false ? "" : s.memberId, s.phone].filter(Boolean).join("   "), period: D.toDisplay(s.from) + " to " + D.toDisplay(s.to),
       opening: s.opening ? num(s.opening) : "", rows: s.rows.map((r) => [r.date, r.details, money(r.savings), money(r.loan), num(r.balance)]), summary: summaryLines(s), next: nextOpening(s, cp), cash: cp === "final" ? cashOf(s) : null, notes: noteLines(s, cp), ack: ackText(s, cp), sig: sigLabels(cp), ref: refText(s, o.showId) });
     copies.forEach((cp) => list.forEach((s) => slips.push(one(s, cp))));
@@ -105,7 +104,7 @@
     ".big .tx td{max-width:none}.big .hd b{font-size:12pt}.big .sig i{height:12mm}@media screen{body{background:#eee;padding:6mm}.pg{background:#fff;margin:0 auto 6mm;box-shadow:0 2px 10px rgba(0,0,0,.2)}.bar{position:sticky;top:0;z-index:50;background:#5b2a86;color:#fff;padding:8px 12px;margin:-6mm -6mm 6mm;display:flex;gap:10px;align-items:center}.bar button{padding:8px 14px;font-size:15px;border-radius:8px;border:0;background:#fff;color:#5b2a86;font-weight:700}}@media print{.bar{display:none}}";
   /* o: { ids: [memberIds] (default everyone), copies: ["member","admin"], perPage: 4 | 1, showId: false hides the SOB ID, toolbar } */
   function render(db, year, o) {
-    o = o || {}; const list = all(db, year, o.ids, o.date), copies = (o.copies && o.copies.length ? o.copies : ["member", "admin", "final"]), per = Number(o.perPage) === 1 ? 1 : 4;
+    o = o || {}; const list = all(db, year, o.ids, o.date), copies = (o.copies && o.copies.length ? o.copies : ["member", "admin"]), per = Number(o.perPage) === 1 ? 1 : 4;
     const small = per === 4 ? list.filter((s) => s.rows.length + (s.opening ? 1 : 0) <= QUARTER_ROWS) : [], large = per === 4 ? list.filter((s) => !small.includes(s)) : list, pages = [];
     copies.forEach((cp) => {
       for (let i = 0; i < small.length; i += 4) pages.push('<div class="pg">' + small.slice(i, i + 4).map((s) => slipHTML(s, cp, false, o.showId)).join("") + "</div>");
@@ -114,5 +113,14 @@
     const bar = o.toolbar ? '<div class="bar"><b>Final statements - Financial Year ' + year + ": " + list.length + " members, " + pages.length + ' pages' + (o.stamp ? " &middot; app version " + esc(o.stamp) : "") + '</b><button onclick="window.print()">Print / Save as PDF</button></div>' : "";
     return "<!doctype html><html><head><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\"><title>Final statements FY" + year + "</title><style>" + CSS + "</style></head><body>" + bar + (o.toolbar ? "<script>(function(){var b=document.body,fit=function(){var w=document.documentElement.clientWidth;b.style.zoom=w<790?(w/790):1};fit();addEventListener('resize',fit);onbeforeprint=function(){b.style.zoom=1};onafterprint=fit})()</script>" : "") + (pages.join("") || "<p>No members have entries in this financial year.</p>") + "</body></html>";
   }
-  return { slip, all, render, pdfModel, QUARTER_ROWS };
+  /* THE FINAL COPY: ONE sheet for the whole group. Every member, the cash received, a box for the member to write the opening savings of the new year, and a signature. */
+  function registerHTML(db, year, o) {
+    o = o || {}; const list = all(db, year, o.ids, o.date), B = brand(), nxt = "FY" + year + "/" + (Number(year) + 1), cash = (s) => Math.round(s.projected ? s.projected.payout : s.paidOut || 0), total = list.reduce((a, s) => a + cash(s), 0);
+    const body = '<table class="d fc"><thead><tr><th>No.</th><th>SOB ID</th><th>Member</th><th class="n">Cash received (UGX)</th><th>Opening savings ' + nxt + ' (UGX): member writes</th><th>Member signature</th></tr></thead><tbody>' +
+      list.map((s, i) => '<tr data-minh="26"><td>' + (i + 1) + "</td><td>" + esc(o.showId === false ? "" : s.memberId) + "</td><td>" + esc(s.name) + '</td><td class="n">' + num(cash(s)) + "</td><td></td><td></td></tr>").join("") +
+      '<tr class="tot"><td></td><td></td><td>Total cash paid out</td><td class="n">' + num(total) + "</td><td></td><td></td></tr></tbody></table>" +
+      '<p style="margin-top:6mm">Final copy, Financial Year ' + year + ". Each member confirms the cash received and writes the opening savings for " + nxt + ' in the box, then signs. Chairperson ' + esc(contacts().split("|")[0].replace("Chairperson", "").trim()) + " | " + esc(contacts().split("|")[1] ? contacts().split("|")[1].trim() : "") + "</p>";
+    return B.brandedPage ? B.brandedPage("Final copy - cash received, FY" + year, body, Object.assign({ period: (o.date && o.date > D.todayISO() ? "Payout date " + D.toDisplay(o.date) : "As at " + D.toDisplay(D.todayISO())), generated: D.toDisplay(D.todayISO()) }, o.meta || {})) : body;
+  }
+  return { slip, all, render, pdfModel, registerHTML, QUARTER_ROWS, _ackText: ackText };
 });

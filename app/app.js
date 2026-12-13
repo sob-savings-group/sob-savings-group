@@ -464,11 +464,17 @@
     }, 30)));
   }
   /* Share the PDF itself on WhatsApp (or any app): the phone's share sheet takes the file; where that is not available the PDF is saved and WhatsApp opens with a short message to attach it to. */
-  async function sharePdf(bytes, name, text) {
-    try { const f = new File([bytes], name, { type: "application/pdf" }); if (navigator.canShare && navigator.canShare({ files: [f] })) { await navigator.share({ files: [f], title: name.replace(/\.pdf$/i, "").replace(/_/g, " "), text }); return; } } catch (e) { if (e && e.name === "AbortError") return; }
-    window.SOB.pdf.save(bytes, name); toast("PDF saved. Attach it in WhatsApp."); waSend(text + " (PDF attached separately)");
+  /* The phone only opens its share sheet from a fresh tap, and building a big PDF takes a moment: so the PDF is built first, then one more tap ("Send now") shares it. */
+  function sharePdf(bytes, name, text) {
+    let f = null; try { f = new File([bytes], name, { type: "application/pdf" }); } catch (e) {}
+    const can = !!(f && navigator.canShare && navigator.canShare({ files: [f] }));
+    const msg = h("p", { class: "mute" }, can ? "Your PDF is ready. Tap Send now and choose WhatsApp." : "Your PDF is ready. Save it, then open WhatsApp and attach it.");
+    const m = Modal("PDF ready", h("div", null, msg, h("div", { class: "row" },
+      can ? h("button", { class: "primary", id: "share-now", onclick: async () => { try { await navigator.share({ files: [f], title: name.replace(/\.pdf$/i, "").replace(/_/g, " "), text }); m.close(); } catch (e) { if (e && e.name === "AbortError") return; msg.textContent = "Sharing was blocked here. Use Save PDF, then attach it in WhatsApp."; } } }, "Send now") : null,
+      h("button", { id: "share-save", onclick: () => { window.SOB.pdf.save(bytes, name); toast("PDF saved."); } }, "Save PDF"),
+      h("a", { class: "btn", id: "share-wa", href: "https://wa.me/?text=" + encodeURIComponent(shownText(text)), target: "_blank", rel: "noopener", style: "text-decoration:none;display:inline-block;padding:10px 16px" }, "Open WhatsApp"))));
   }
-  const shareReport = (rep, period) => Busy.run("Preparing the PDF…", () => new Promise((res) => setTimeout(async () => { try { const f = reportPdf(rep, period); await sharePdf(f.bytes, f.name, (rep.title || "SOB report") + " - Sons of Bethel Savings Group"); } catch (e) { toast("Could not share: " + (e && e.message || e), true); } res(); }, 30)));
+  const shareReport = (rep, period) => Busy.run("Preparing the PDF…", () => new Promise((res) => setTimeout(() => { try { const f = reportPdf(rep, period); sharePdf(f.bytes, f.name, (rep.title || "SOB report") + " - Sons of Bethel Savings Group"); } catch (e) { toast("Could not share: " + (e && e.message || e), true); } res(); }, 30)));
   /* ONE "Export / Share" button for authorised officers (Super Admin, Chairperson, Treasurer): PDF, print, WhatsApp and CSV live inside it. Members and view-only roles never see it; the permission is report.export. */
   const canExport = () => !!st.user && isStaff() && G.can(ctx(), "report.export");
   function exportMenu(o) {
@@ -897,18 +903,21 @@ add("Pay from savings", G.can(c, "loan.repay") && loan.status === "Active" && !l
   /* FINAL STATEMENTS: one signed statement per member for a closed financial year, four to an A4 page; every statement is printed twice, a member copy and an administration copy. */
   function finalStatements() {
     const YE = S.yearend, tb = FYM.table(st.db), closed = tb.slice().reverse().map((c) => ({ year: c.year, open: !(c.status === "Closed" || c.closedDate) })); if (!closed.length) return h("div", { class: "card", id: "final-statements" }, h("h2", { class: "sec" }, "Final statements for signing"), h("p", { class: "mute" }, "Define the financial years first (Financial Years screen). Then the statements for every year appear here."));
-    const f = st.ye = Object.assign({ year: (closed.find((c) => !c.open) || closed[0]).year, who: "", copies: "all", per: "4", showId: "yes" }, st.ye || {});
-    const copiesOf = (v) => (v === "all" ? ["member", "admin", "final"] : v === "both" ? ["member", "admin"] : [v]);
+    const f = st.ye = Object.assign({ year: (closed.find((c) => !c.open) || closed[0]).year, who: "", copies: "both", per: "4", showId: "yes" }, st.ye || {});
+    const copiesOf = (v) => (v === "both" ? ["member", "admin"] : [v]);
+    const fcRep = () => ({ title: "Final copy FY" + f.year, printHTML: (m) => YE.registerHTML(st.db, f.year, { date: planned(), showId: f.showId !== "no", meta: m }) });
     const planned = () => (st.so && st.so.date) || "";   // the share-out date chosen in step 1: an open year is shown as at that day
     const ye = () => ({ bytes: window.SOB.pdf.statements(YE.pdfModel(st.db, f.year, { ids: f.who ? [f.who] : null, copies: copiesOf(f.copies), perPage: Number(f.per), showId: f.showId !== "no", date: planned() }), { logo: S.reports.LOGO, shield: S.reports.SHIELD }), name: window.SOB.pdf.fileName("SOB Final statements FY" + f.year, today()) });
     const sel = (id, label, opts, val, on) => h("label", { class: "fld" }, label, h("select", { id, onchange: (e) => { on(e.target.value); } }, opts.map(([v, l]) => h("option", { value: v, selected: String(v) === String(val) }, l))));
     return h("div", { class: "card", id: "final-statements" }, h("h2", { class: "sec" }, "Final statements for signing"), h("p", { class: "mute" }, "Every transaction of the year, the subscription, the amount paid out, and a signature to acknowledge receipt. Print or save as PDF, then share on WhatsApp if you wish."),
       sel("ye-year", "Financial year", closed.map((c) => [c.year, "Financial Year " + c.year + (c.open ? " (open: preview, not final)" : "")]), f.year, (v) => { f.year = Number(v); }),
       sel("ye-who", "Members", [["", "All members"]].concat((st.db.members || []).filter((m) => m.status !== "Inactive").map((m) => [m.id, m.name + " (" + m.id + ")"])), f.who, (v) => { f.who = v; }),
-      sel("ye-copies", "Copies", [["all", "All three: Member, Administration (to be returned) and Final copy"], ["both", "Member and Administration copy"], ["member", "Member copy only"], ["admin", "Administration copy only"], ["final", "Final copy only (cash received)"]], f.copies, (v) => { f.copies = v; }),
+      sel("ye-copies", "Copies", [["both", "Member copy and Administration copy (to be returned)"], ["member", "Member copy only"], ["admin", "Administration copy only"]], f.copies, (v) => { f.copies = v; }),
       sel("ye-per", "Layout", [["4", "4 statements to a page"], ["1", "1 statement to a page"]], f.per, (v) => { f.per = v; }),
       sel("ye-id", "SOB ID on the statement", [["yes", "Show the SOB ID"], ["no", "Hide the SOB ID"]], f.showId, (v) => { f.showId = v; }),
       h("p", { class: "hint", id: "ye-asof" }, planned() > today() ? "Open year: the statements are dated as at the share-out date you set in step 1 — " + D.toDisplay(planned()) + ". Loan interest and the amounts to receive are worked out to that day." : "Open year: the statements are as at today. To date them for payout day, set the share-out date in step 1 of the wizard."),
+      h("div", { class: "card", id: "final-copy" }, h("b", null, "Final copy for all members"), h("p", { class: "mute", style: "font-size:13px" }, "ONE sheet for the whole group: every member, the cash received, a box for the member to write the opening savings of the new year, and a signature."),
+        h("div", { class: "row" }, h("button", { id: "fc-dl", onclick: () => downloadReport(fcRep(), "Final copy") }, "Download PDF"), h("button", { id: "fc-wa", onclick: () => shareReport(fcRep(), "Final copy") }, "Share PDF on WhatsApp"), h("button", { id: "fc-print", onclick: () => printReport(fcRep(), "Final copy") }, "Print"))),
       h("div", { class: "row" }, h("button", { class: "primary", id: "ye-dl", onclick: () => Busy.run("Building the PDF…", () => new Promise((res) => setTimeout(() => { try { const b = ye(); window.SOB.pdf.save(b.bytes, b.name); toast("PDF saved to your device."); } catch (e) { try { console.error(e); } catch (x) { /* none */ } toast("Could not build the PDF: " + (e && e.message || e), true); } res(); }, 30))) }, "Download PDF"), h("button", { id: "ye-wa", onclick: () => Busy.run("Preparing the PDF…", () => new Promise((res) => setTimeout(async () => { try { const b = ye(); await sharePdf(b.bytes, b.name, "Final statements, Financial Year " + f.year + " - Sons of Bethel Savings Group"); } catch (e) { try { console.error(e); } catch (x) { /* none */ } toast("Could not share the PDF: " + (e && e.message || e), true); } res(); }, 30))) }, "Share on WhatsApp"),
         h("button", { id: "ye-print", onclick: () => printReport({ title: "Final statements FY" + f.year, printHTML: (m) => YE.render(st.db, f.year, Object.assign({ ids: f.who ? [f.who] : null, copies: copiesOf(f.copies), perPage: Number(f.per), showId: f.showId !== "no", date: planned() }, { toolbar: !!m.toolbar, stamp: APP_STAMP })) }, "Financial Year " + f.year) }, "Print")));
   }
@@ -1232,8 +1241,9 @@ add("Pay from savings", G.can(c, "loan.repay") && loan.status === "Active" && !l
       { name: "a", label: "Tell the member their name goes to Church Administration after (days with no payment)", type: "number", value: a.adminAfterDays, inputmode: "numeric" },
       { name: "b", label: "Serious reminder about the Bishop when this many days (or fewer) remain before the deadline", type: "number", value: a.bishopDaysBefore, inputmode: "numeric" },
       { name: "tel", label: "Chairperson's number members should call (shown in the serious reminder)", type: "tel", value: a.contactPhone || "", inputmode: "tel" },
+      { name: "ld", label: "Date the list of unpaid members goes to the Bishop (overdue messages count down to it)", type: "date", value: a.bishopListDate || "" },
       { name: "reason", label: "Reason / authority (e.g. committee decision and date)" }],
-      act(async (f) => commit("setAutoReminders", { enabled: f.enabled === "true", regularEveryDays: Number(f.r), adminAfterDays: Number(f.a), bishopDaysBefore: Number(f.b), contactPhone: f.tel, reason: f.reason })), "Send to the Chairperson"); };
+      act(async (f) => commit("setAutoReminders", { enabled: f.enabled === "true", regularEveryDays: Number(f.r), adminAfterDays: Number(f.a), bishopDaysBefore: Number(f.b), bishopListDate: f.ld || "", contactPhone: f.tel, reason: f.reason })), "Send to the Chairperson"); };
     const receiptForm = () => Form("Automatic SMS receipts to members", [
       { type: "note", text: "When ON, every successful transaction sends the member one short SMS: the amount, the new savings balance and, if they have an active loan, the loan balance. Withdrawals are sent only after the Chairperson has approved them. Imported or historical entries never send a receipt. Nothing is sent unless the SMS gateway is live. Changes need the Chairperson's approval and are recorded." },
       { name: "enabled", label: "Automatic SMS receipts", options: [{ value: "true", label: "ON" }, { value: "false", label: "OFF" }], value: String(RM.getReceipts(st.db).enabled) },

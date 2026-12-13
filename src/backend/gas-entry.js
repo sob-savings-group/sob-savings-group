@@ -138,6 +138,7 @@ function dailyReminders(){
 function installReminderTrigger(){
   ScriptApp.getProjectTriggers().forEach(function(t){ if (t.getHandlerFunction() === "dailyReminders") ScriptApp.deleteTrigger(t); });
   ScriptApp.newTrigger("dailyReminders").timeBased().everyDays(1).atHour(9).create();
+  ScriptApp.newTrigger("dailyReminders").timeBased().everyDays(1).atHour(21).create();
   return "dailyReminders scheduled";
 }
 /* Disaster recovery (editor only): set Script Property SOB_RESTORE_BACKUP_ID to a Backups-sheet id, then Run > restoreFromProperty. The property is cleared afterwards. */
