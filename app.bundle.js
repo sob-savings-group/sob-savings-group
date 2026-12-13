@@ -316,6 +316,9 @@
     };
   }
 
+  /* SOB boundary rule: on a share-out day D, the share-out, any withdrawal, the rounding to the reserve, the subscription taken at the share-out and a loan settled from savings
+     belong to the year that is CLOSING; every other entry dated D belongs to the NEW year. A financial-year report must never carry a single line of the year before. */
+  const settlesClosingYear = (t) => ["Share-Out", "Withdraw", "Reserve Rounding", "Savings Offset"].includes(t.type) || !!t.deductedAtShareOut || /^OFFSET\|/.test(String(t.sourceRef || ""));
   /* Filter by period, always derived from dates — years are a filter, never a storage boundary. */
   function inPeriod(t, p) {
     if (!p) return true;
@@ -323,16 +326,17 @@
     if (p.quarter && dates.quarterOf(t.date) !== p.quarter) return false;
     if (p.from && t.date < p.from) return false;
     if (p.to && t.date > p.to) return false;
-    /* SOB boundary rule: on a share-out day D, the share-out and any withdrawal belong to the year that is CLOSING; every other entry dated D belongs to the NEW year. */
-    if (p.fy) { const settle = t.type === "Share-Out" || t.type === "Withdraw";
+    if (p.fy) { const settle = settlesClosingYear(t);
       if (p.fyOpened && p.from === p.fyOpened && t.date === p.fyOpened && settle) return false;
       if (p.fyClosed && p.to === p.fyClosed && t.date === p.fyClosed && !settle) return false; }
     return true;
   }
+  /* A financial-year period (p.fy) is INDEPENDENT: its running savings start at nothing on the first day and count only that year's own entries. Any other period keeps the lifetime running balance. */
   function memberLifetimeHistory(db, memberId, period) {
-    let run = 0;
+    let run = 0; const own = !!(period && period.fy);
     return txOfMember(db, memberId).slice()
       .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))
+      .filter((t) => !own || inPeriod(t, period))
       .map((t) => { run += classifyTransaction(t).savings; return { ...t, runningSavings: run }; })
       .filter((t) => inPeriod(t, period));
   }
@@ -347,7 +351,7 @@
   const eligibleForDistribution = (db, memberId, asOf) => !memberHasOutstandingLoan(db, memberId, asOf);
 
   return {
-    RESTORE_WINDOW_HOURS, NOT_BOOKED, effectiveAsOf, isCounted, activeTransactions, indexed, txOfLoan, txOfMember, activeLoans, classifyTransaction, withinRestoreWindow,
+    RESTORE_WINDOW_HOURS, NOT_BOOKED, settlesClosingYear, effectiveAsOf, isCounted, activeTransactions, indexed, txOfLoan, txOfMember, activeLoans, classifyTransaction, withinRestoreWindow,
     loanGraceMonths, loanMonthsAfterGrace, loanInterestLocked, loanAccumulatedInterest, loanTotalPenalties, loanPayable, loanTotalRepaid, loanOutstanding,
     POLICY_DEFAULTS, getPolicy, confirmedAllocation, loanRepaymentSplit, REPAYMENT_RULE, guaranteeRemaining, liveGuarantee, memberCommitted, memberAvailable, memberPosition, loanInterestPosition,
     memberSavings, activeLoansAsAt, guaranteeRemainingAsOf, memberCommittedAsOf, memberSavingsAsOf, memberVerifiedSavingsAsOf, cycleStartAsOf, memberPositionAsAt, memberHasOutstandingLoan, computeGroupTotals, inPeriod, memberLifetimeHistory,
@@ -2052,11 +2056,12 @@
 
   /* The financial year a ledger entry belongs to. Null only when no years are registered yet. */
   /* a savings offset against a loan, and its matching loan repayment, recorded on the share-out day, settle the year that ends that day (they are not new-year activity) */
-  const isOffsetPair = (t) => t.type === "Savings Offset" || /^OFFSET\|/.test(String(t.sourceRef || ""));
   function yearOfEntry(db, t, tb) {
-    tb = tb || table(db); if (!tb.length) return null; const d = t.date;
+    tb = tb || table(db); if (!tb.length) return null; const d = t.date, settle = L.settlesClosingYear(t);
     for (const c of tb) {
-      const inside = d >= c.openedDate && (!c.closedDate || d < c.closedDate), settles = !!c.closedDate && d === c.closedDate && (SETTLEMENT.includes(t.type) || !!t.deductedAtShareOut || isOffsetPair(t));
+      /* settlement entries dated on the day a year OPENED close the year before it (registered or not): they are never part of the new year */
+      if (d === c.openedDate && settle) { const prev = tb.filter((x) => x.year < c.year).pop(); return prev ? prev.year : c.year - 1; }
+      const inside = d >= c.openedDate && (!c.closedDate || d < c.closedDate), settles = !!c.closedDate && d === c.closedDate && settle;
       if (inside || settles) return c.year;
     }
     return d < tb[0].openedDate ? tb[0].year : tb[tb.length - 1].year;
@@ -2668,7 +2673,7 @@
     /* a prepared-but-unsent reminder whose figures no longer match the ledger (a repayment or adjustment came after it) can never be sent: it is withdrawn automatically so the member can be reminded with the right balance */
     (db.reminders || []).filter((r) => r.loanId === loan.id && (r.delivery === "PREPARED" || r.delivery === "OPENED") && r.figures && !sameFigures(r.figures, msg.figures)).forEach((r) => cancel(db, ctx, { id: r.id, reason: "Replaced: the loan balance changed after this reminder was prepared (" + money(r.figures.totalOutstanding) + " then, " + money(msg.figures.totalOutstanding) + " now)" }));
     const prior = (db.reminders || []).filter((r) => r.loanId === loan.id && r.delivery !== "CANCELLED" && r.deadline === sch.deadline);   /* a notice issued under an earlier deadline never blocks one with the current deadline */
-    const dup = prior.find((r) => r.bodyHash === bodyHash && r.asOf === asOf) || prior.find((r) => rank(r.level) >= rank(level) && daysBetween(r.asOf, asOf) < cfg.minIntervalDays);
+    const dup = a && a.overdueAuto ? null : prior.find((r) => r.bodyHash === bodyHash && r.asOf === asOf) || prior.find((r) => rank(r.level) >= rank(level) && daysBetween(r.asOf, asOf) < cfg.minIntervalDays);
     if (dup) throw new Error("DUPLICATE_REMINDER: a " + LEVEL_LABEL[dup.level] + " for this loan was already prepared on " + D.longDate(dup.asOf) + " (" + dup.id + "). The next reminder at this level is allowed " + D.longDate(D.addDays(dup.asOf, cfg.minIntervalDays)) + ", or choose a firmer level. To send the same one again, tap 'Open WhatsApp' on that history line: the window has 'Send by SMS' too.");
     const rec = { id: G.uid("REM"), loanId: loan.id, memberId: member.id, memberName: member.name, level, recommendedLevel: sch.recommended, delivery: "PREPARED", followUp: "NONE", body: msg.text, bodyHash,
       figures: msg.figures, asOf, calcAt: ctx.now, deadline: sch.deadline, shareOutDate: sch.shareOutDate, createdAt: ctx.now, createdBy: ctx.by, createdDate: ctx.today, events: [] };
@@ -2753,13 +2758,14 @@
     "Serious: your name is on the list for the Bishop {ld}. Clear UGX {amt} before then. Call {tel}.",
     "Do not be embarrassed before the church. Clear UGX {amt} before {ld}, or the Bishop will act.",
     "FINAL WARNING: UGX {amt} unpaid. The Bishop receives the list {ld}. Pay today. Call {tel}.",
-    "Last chance. Pay UGX {amt} today, or the Bishop acts on your name {ld}. Elder Pr. Kironde"
+    "Last chance. Pay UGX {amt} today, or the Bishop acts on your name {ld}. Elder Pr. Kironde",
+    "Final call: UGX {amt} unpaid. The list goes to the Bishop {ld}. Pay now and call {tel}."
   ];
   function overdueSms(db, rec, f) {
     const a = getAuto(db), n = Math.max(1, Number(rec.overdueN) || 1), ld = D.isISO(a.bishopListDate) ? (rec.asOf < a.bishopListDate ? "on " + ["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"][new Date(a.bishopListDate + "T00:00:00Z").getUTCDay()] : "now") : "soon";
     const left = D.isISO(a.bishopListDate) && D.isISO(rec.asOf) ? daysBetween(rec.asOf, a.bishopListDate) : null;
     const tel = a.contactPhone ? a.contactPhone.replace(/^256/, "0") : "the Chairperson";
-    const idx = left === 1 ? 5 : Math.min(n - 1, OVERDUE_SMS.length - 1), amt = Math.round(f.totalOutstanding).toLocaleString("en-US");
+    const idx = Math.max(left === 1 ? 5 : 0, Math.min(n - 1, OVERDUE_SMS.length - 1)), amt = Math.round(f.totalOutstanding).toLocaleString("en-US");
     for (const i of [idx, Math.max(0, idx - 1), 0]) { const full = N.identify(smsText(fill(OVERDUE_SMS[i], { amt, tel, ld }).replace(/ \. /g, ". ")), rec.memberId); if (full.length <= SMS_ONE) return full; }
     throw new Error("SMS_TOO_LONG: the overdue message would be longer than one SMS, so it was not sent");
   }
@@ -2981,10 +2987,10 @@
             if (!had || had.status === "QUEUED" || had.status === "DRY_RUN") { const q = N.queue(db, ctx, { memberId: member.id, template: "custom", vars: { text: TP.text(db, "reminderThanks") }, channel: "SMS", dedupeKey: key }); N.dispatch(db, ctx, gateways, { ids: [q.id] }); if (q.status === "SENT") out.sent.push({ loanId: loan.id, memberId: member.id, stage: "THANKS", sms: q.body }); else out.failed.push({ loanId: loan.id, memberId: member.id, stage: "THANKS" }); } }
           continue; }
         const sch = schedule(db, cfg, loan, today); if (sch.error) { out.note = sch.error; break; }
-        if (sch.daysToDeadline < 0) {   // OVERDUE: one firmer SMS every day (never Sunday, never twice in a day)
+        if (sch.daysToDeadline < 0) {   // OVERDUE: a firmer SMS each run, at most two a day (morning and evening), never Sunday
           const prior = (db.reminders || []).filter((r) => r.auto && r.loanId === loan.id && r.stage === "OVERDUE" && done(r));
-          if (prior.some((r) => r.asOf === today)) { out.skipped.push({ loanId: loan.id, memberId: member.id, reason: "today's overdue message was already sent" }); continue; }
-          rec = prepare(db, ctx, { loanId: loan.id, level: STAGE_LEVEL.OVERDUE }); rec.auto = true; rec.stage = "OVERDUE"; rec.overdueN = prior.length + 1; rec.paidSinceLast = paidSince(db, loan, today);
+          const todayN = prior.filter((r) => r.asOf === today).length; if (todayN >= 2) { out.skipped.push({ loanId: loan.id, memberId: member.id, reason: "today's two overdue messages (morning and evening) were already sent" }); continue; }
+          rec = prepare(db, ctx, { loanId: loan.id, level: STAGE_LEVEL.OVERDUE, overdueAuto: true }); rec.auto = true; rec.stage = "OVERDUE"; rec.overdueN = prior.length + 1; rec.overdueToday = todayN; rec.paidSinceLast = paidSince(db, loan, today);
           const q0 = queueSms(db, ctx, { id: rec.id }); N.dispatch(db, ctx, gateways, { ids: [q0.outboxId] }); syncSms(db, ctx, { id: rec.id });
           if (rec.delivery === "SMS_ACCEPTED") out.sent.push({ loanId: loan.id, memberId: member.id, stage: "OVERDUE", reminderId: rec.id, sms: rec.smsBody });
           else { cancel(db, ctx, { id: rec.id, reason: "Automatic SMS was not accepted by the gateway; it will be tried again at the next run" }); out.failed.push({ loanId: loan.id, memberId: member.id, stage: "OVERDUE" }); }
@@ -4708,14 +4714,15 @@
   const TYPE_LABEL = { Savings: "Savings deposit", Withdraw: "Withdrawal", Profit: "Profit share", "Loan Disbursement": "Loan paid out", "Loan Repayment": "Loan repayment", Subscription: "Annual subscription", "Share-Out": "December share-out", "Bank Charge": "Bank charge", Penalty: "Penalty" };
   /* A member-friendly, filing-quality statement: plain wording, running savings balance, and the three positions at the top. */
   function memberStatementPrint(db, memberId, period) {
-    const asOf = (period && period.to) || dates.todayISO(), from = (period && period.from) || "", h = L.memberLifetimeHistory(db, memberId, period && (period.from || period.to) ? { from, to: asOf } : null).filter((t) => t.date <= asOf), pos = L.memberPositionAsAt(db, memberId, asOf);
+    const asOf = (period && period.to) || dates.todayISO(), from = (period && period.from) || "", h = L.memberLifetimeHistory(db, memberId, period && (period.from || period.to) ? { from, to: asOf, fy: period.fy, fyOpened: period.fyOpened, fyClosed: period.fyClosed } : null).filter((t) => t.date <= asOf), pos = L.memberPositionAsAt(db, memberId, asOf);
     const dd = Object.assign({}, db, { transactions: (db.transactions || []).filter((t) => t.date <= asOf) });
     const owed = L.activeLoansAsAt(dd, asOf).filter((l) => l.memberId === memberId).reduce((a, l) => a + Math.max(0, L.loanOutstanding(l, dd, asOf)), 0);
     const cols = ["Date", "Transaction", "Details", "Amount", "Effect on savings", "Savings balance"];
     const rows = h.map((t) => ({ Date: dates.toDisplay(t.date), Transaction: TYPE_LABEL[t.type] || t.type, Details: t.purpose && t.purpose !== t.type ? t.purpose : "", Amount: Number(t.amount), "Effect on savings": L.classifyTransaction(t).savings, "Savings balance": t.runningSavings, _open: { kind: "entry", id: t.id } }));
     const rep = R("Savings statement — " + name(db, memberId) + " (" + memberId + ")", cols, rows, {});
     rep.period = from ? dates.longDate(from) + " – " + dates.longDate(asOf) : (period && period.to ? "As at " + dates.longDate(asOf) : undefined);
-    rep.summary = (from ? [["Savings brought forward on " + dates.longDate(from), L.memberSavingsAsOf(db, memberId, dates.addDays(from, -1))]] : []).concat([["Total savings" + (period && period.to ? " (as at " + dates.longDate(asOf) + ")" : ""), pos.savings], ["Held for loans you guarantee", pos.committed], ["Available to you", pos.available]]).concat(owed ? [["Loan owed", owed]] : []).concat(fyLines(db, memberId, asOf));
+    const own = !!(period && period.fy);   // a financial year stands alone: no figure of the year before
+    rep.summary = (from && !own ? [["Savings brought forward on " + dates.longDate(from), L.memberSavingsAsOf(db, memberId, dates.addDays(from, -1))]] : []).concat([["Total savings" + (period && period.to ? " (as at " + dates.longDate(asOf) + ")" : ""), pos.savings], ["Held for loans you guarantee", pos.committed], ["Available to you", pos.available]]).concat(owed ? [["Loan owed", owed]] : []).concat(own ? [] : fyLines(db, memberId, asOf));
     rep.position = pos; rep.hideTotals = true; return rep;
   }
   /* Financial-year lines for a statement: each year is bounded by the actual share-outs, and what was not withdrawn carries forward. */
@@ -4814,21 +4821,25 @@
        Any other period (lifetime, a month, custom dates) is a running balance of the ledger and is labelled as such. */
     const fyc = from ? FY.table(dd).find((c) => c.openedDate === from && to <= (c.closedDate || "9999-12-31")) : null;
     /* a financial-year statement follows the share-out-day rule: the share-out belongs to the year that closes, every other entry of that day to the year that opens */
-    const tbl = fyc ? FY.table(dd) : null, inP = fyc ? hist.filter((t) => FY.yearOfEntry(dd, t, tbl) === fyc.year) : hist.filter((t) => !from || t.date >= from);
+    const tbl = fyc ? FY.table(dd) : null, inP = fyc ? hist.filter((t) => t.date >= fyc.openedDate && FY.yearOfEntry(dd, t, tbl) === fyc.year) : hist.filter((t) => !from || t.date >= from);
+    /* in a financial-year statement the running balance is the year's own: it starts from the recorded opening only */
     let opening, closing, fyInfo = null;
     if (fyc) { const pos = FY.position(dd, fyc.year).rows.find((x) => x.memberId === memberId) || { opening: 0, previousClosing: 0, notBroughtForward: 0 }; opening = pos.opening; fyInfo = { label: fyc.label, previousClosing: pos.previousClosing, notBroughtForward: pos.notBroughtForward, hasPrevious: FY.table(dd).some((c) => c.year < fyc.year) }; }
     else opening = from ? L.memberSavingsAsOf(dd, memberId, dates.addDays(from, -1)) : 0;
     closing = fyc ? null : L.memberSavingsAsOf(dd, memberId, to);
+    if (fyc) { let run = opening; inP.forEach((t, i) => { run += L.classifyTransaction(t).savings; inP[i] = Object.assign({}, t, { runningSavings: run }); }); }
     const mv = { deposits: 0, profit: 0, withdrawals: 0, shareOuts: 0, offsets: 0, other: 0 };
     inP.forEach((t) => { const e = L.classifyTransaction(t).savings; if (!e) return; const b = t.viaSavings ? "offsets" : (BUCKET[t.type] || "other"); mv[b] += (b === "deposits" || b === "profit" || b === "other") ? e : -e; });   // "other" keeps its own sign
     const net = mv.deposits + mv.profit - mv.withdrawals - mv.shareOuts - mv.offsets + mv.other;
     if (fyc) closing = opening + net;
     const savings = Object.assign({ opening, closing }, mv, { net, checks: { movementsAddUp: opening + net === closing, matchesRunningBalance: !inP.length || inP[inP.length - 1].runningSavings === closing || !!from, matchesPosition: fyc ? true : L.memberPositionAsAt(dd, memberId, to).savings === closing } }, { basis: fyc ? "financial-year" : "running", fy: fyInfo });
-    const years = FY.table(dd).filter((c) => c.openedDate <= to && (!from || !c.closedDate || c.closedDate >= from)).map((c) => { const r = FY.position(dd, c.year).rows.find((x) => x.memberId === memberId) || { opening: 0, deposits: 0, profit: 0, withdrawals: 0, shareOuts: 0, other: 0, closing: 0 };
+    const years = FY.table(dd).filter((c) => fyc ? c.year === fyc.year : (c.openedDate <= to && (!from || !c.closedDate || c.closedDate >= from))).map((c) => { const r = FY.position(dd, c.year).rows.find((x) => x.memberId === memberId) || { opening: 0, deposits: 0, profit: 0, withdrawals: 0, shareOuts: 0, other: 0, closing: 0 };
       return { label: c.label, year: c.year, opened: c.openedDate, closed: c.closedDate || null, open: c.status !== "Closed", opening: r.opening, deposits: r.deposits, profit: r.profit, withdrawals: r.withdrawals, shareOuts: r.shareOuts, other: r.other || 0, closing: r.closing, rowAddsUp: r.opening + r.deposits + r.profit - r.withdrawals - r.shareOuts + (r.other || 0) === r.closing }; });
     const only = opts.loanId || "";
     const loans = (dd.loans || []).filter((l) => l.memberId === memberId && !l.voided && (!dates.isISO(l.date) || l.date <= to) && (!only || l.id === only)).sort((a, b) => (a.date < b.date ? -1 : 1)).map((l) => loanBlock(dd, l, to, db));
-    const earlier = (dd.historicalLoans || []).filter((l) => l.memberId === memberId && !l.voided && (!dates.isISO(l.date) || l.date <= to) && (!only || l.id === only || l.registerRef === only)).map((l) => histBlock(dd, l, to));
+    let earlier = (dd.historicalLoans || []).filter((l) => l.memberId === memberId && !l.voided && (!dates.isISO(l.date) || l.date <= to) && (!only || l.id === only || l.registerRef === only)).map((l) => histBlock(dd, l, to));
+    /* a financial-year statement shows an earlier loan only while it is still owed: a loan settled before or on the share-out is last year's business */
+    if (fyc) earlier = earlier.filter((x) => x.totalOwed > 0);
     const loanTotals = { principalLeft: loans.reduce((a, x) => a + x.principalLeft, 0), interestDue: loans.reduce((a, x) => a + x.interestDue, 0), penaltiesDue: loans.reduce((a, x) => a + x.penaltiesDue, 0), owed: loans.reduce((a, x) => a + x.totalOwed, 0), earlierOwed: earlier.reduce((a, x) => a + x.totalOwed, 0) };
     const compsOf = (t) => { const ln = t.type === "Loan Disbursement" && !t.instalment ? (dd.loans || []).find((x) => x.id === t.loanId) : null; return ln && ln.components && ln.components.length > 1 && ln.components.reduce((a, c) => a + Number(c.amount), 0) === Number(t.amount) ? ln.components : null; };
     const transactions = [].concat(...inP.filter((t) => !only || t.loanId === only).map((t) => { const cs = compsOf(t); return cs ? cs.map((c, i) => Object.assign({}, t, { id: t.id + "-P" + (i + 1), baseId: t.id, date: c.date, amount: Number(c.amount), sourceRef: c.ref || t.sourceRef, purpose: "Part " + (i + 1) + " of " + cs.length + " of one loan paid out in instalments" })) : [t]; })).map((t) => ({ loanId: t.loanId || "", date: t.date, ref: t.id, source: t.sourceRef || "", type: t.viaSavings ? "Loan settled from savings (offset)" : (TYPE_LABEL[t.type] || t.type), details: [t.purpose && t.purpose !== t.type ? t.purpose : "", t.correctionNote ? "Correction: " + t.correctionNote : "", t.dateUnknown ? "Date not established" : ""].filter(Boolean).join(" · "), amount: Number(t.amount), effect: L.classifyTransaction(t).savings, balance: t.runningSavings, open: { kind: "entry", id: t.baseId || t.id } }));
@@ -4842,7 +4853,7 @@
     const pending = opts.internal ? (db.approvalRequests || []).filter((q) => q.status === "Pending" && new RegExp("\\b(" + [memberId].concat(loans.map((x) => x.ref)).join("|") + ")\\b").test(q.summary || "")).map((q) => ({ ref: q.id, label: q.label, summary: q.summary })) : [];
     const review = opts.internal ? (db.discrepancies || []).filter((d) => d.status === "Open" && new RegExp("\\b" + memberId + "\\b").test((d.subject || "") + " " + (d.summary || ""))).map((d) => ({ ref: d.id, kind: d.kind, summary: d.summary })) : [];
     /* where the year-end balance sits relative to the General Reserve Fund */
-    const carried = years.filter((y) => y.closed && y.closed <= to && y.closing > 0).map((y) => ({ label: y.label, closed: y.closed, amount: y.closing }));
+    const carried = fyc ? [] : years.filter((y) => y.closed && y.closed <= to && y.closing > 0).map((y) => ({ label: y.label, closed: y.closed, amount: y.closing }));
     const rb = RS.balance(dd, to);
     const reserve = { balance: rb, carried, text: carried.length ? carried.map((c) => c.label + " closing UGX " + num(c.amount) + " is the member's own savings left after the " + dates.longDate(c.closed) + " share-out and carried into the next year.").join(" ") + " It is not part of the General Reserve Fund, which holds only verified group profit (balance " + ugx(rb) + " as at " + dates.longDate(to) + ")." : "The General Reserve Fund holds only verified group profit and is separate from member savings (balance " + ugx(rb) + " as at " + dates.longDate(to) + ")." };
     const checks = { savingsMovements: savings.checks.movementsAddUp && savings.checks.matchesPosition, years: years.every((y) => y.rowAddsUp), loans: loans.every((x) => x.checks.interestMatchesRule && x.checks.partsAddUp), earlier: earlier.every((x) => x.checks.partsAddUp) };
@@ -5170,7 +5181,9 @@
     return mk("Cash Position", ["line", "moneyIn", "moneyOut", "balance"], { line: "Line", moneyIn: "Money in (UGX)", moneyOut: "Money out (UGX)", balance: "Cash (UGX)" }, rows, { totals: { cashAtTheStart: open, cashAtTheEnd: run } }); });
   def("Accounts", "ledger", "General Ledger", "Every entry in date order, with the effect on cash, savings and loans.", ["period", "member"], (db, f, p) => {
     let cash = 0, sv = 0, rows = []; const all = live(db).slice().sort(byDate);
-    all.forEach((t) => { const e = L.classifyTransaction(t); if (f.memberId && t.memberId === f.memberId && effDate(p, t) <= p.to) sv += e.savings; if (p.from && effDate(p, t) < p.from) { cash += e.cashflow; return; } if (effDate(p, t) > p.to) return; cash += e.cashflow;
+    /* a financial year is INDEPENDENT: nothing of the year before is listed, and the running savings and cash start from nothing on its first day */
+    all.forEach((t) => { const e = L.classifyTransaction(t), before = (p.from && effDate(p, t) < p.from) || (p.fy && p.fyOpened && p.from === p.fyOpened && t.date === p.fyOpened && L.settlesClosingYear(t));
+      if (f.memberId && t.memberId === f.memberId && effDate(p, t) <= p.to && !(p.fy && before)) sv += e.savings; if (before) { if (!p.fy) cash += e.cashflow; return; } if (effDate(p, t) > p.to) return; cash += e.cashflow;
       if (f.memberId && t.memberId !== f.memberId) return;
       rows.push({ savingsAfter: sv, date: kd(t.date), entry: t.id, member: t.memberId ? nm(db, t.memberId) : "Group", type: t.type, details: t.purpose || "", moneyIn: e.cashflow > 0 ? e.cashflow : 0, moneyOut: e.cashflow < 0 ? -e.cashflow : 0, savings: e.savings, loan: e.loan, cash }); });
     const cols = ["date", "entry", "member", "type", "details", "moneyIn", "moneyOut", "savings", "loan"].concat(f.memberId ? ["savingsAfter"] : ["cash"]);
@@ -6234,7 +6247,7 @@ window.SOBMember = function (E) {
   /* the statement period the member chose: the list, the opening/closing balances and the PDF all use it */
   const MP_KEYS = ["all", "year", "lastYear", "lastMonth", "custom"], MP = () => D.presetOptions(today(), S.fy.table(st.db)).filter((x) => MP_KEYS.includes(x[0]));
   const stmtPeriod = () => { const p = st.stmtPeriod; if (!p || p.key === "all") return D.presetPeriod("all", today()); return p.key === "custom" ? p : D.presetPeriod(p.key, today(), S.fy.table(st.db)); };
-  const history = () => { const p = stmtPeriod(); return L.memberLifetimeHistory(st.db, me(), { from: p.from, to: p.to }).slice().reverse(); };
+  const history = () => { const p = stmtPeriod(); return L.memberLifetimeHistory(st.db, me(), { from: p.from, to: p.to, fy: p.fy, fyOpened: p.fyOpened, fyClosed: p.fyClosed }).slice().reverse(); };
   /* a member with no loan and no guarantee never sees anything about loans */
   const hasLoanLife = () => myLoans().length > 0 || (st.db.guarantees || []).some((g) => g.guarantorId === me() && ["Requested", "Active"].includes(g.status));
   const showHeld = (pos) => pos.committed > 0 || hasLoanLife();
