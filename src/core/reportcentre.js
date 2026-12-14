@@ -101,15 +101,24 @@
     Object.keys(out).sort().forEach((k) => { run -= out[k]; rows.push({ line: k, moneyIn: 0, moneyOut: out[k], balance: run }); });
     rows.push({ line: "Cash at the end", moneyIn: sum(rows, "moneyIn"), moneyOut: sum(rows, "moneyOut"), balance: run });
     return mk("Cash Position", ["line", "moneyIn", "moneyOut", "balance"], { line: "Line", moneyIn: "Money in (UGX)", moneyOut: "Money out (UGX)", balance: "Cash (UGX)" }, rows, { totals: { cashAtTheStart: open, cashAtTheEnd: run } }); });
-  def("Accounts", "ledger", "General Ledger", "Every entry in date order, with the effect on cash, savings and loans.", ["period", "member"], (db, f, p) => {
-    let cash = 0, sv = 0, rows = []; const all = live(db).slice().sort(byDate);
+  def("Accounts", "ledger", "General Ledger", "Every entry in date order: money in and out, withdrawals, bank charges, loan interest and principal, with the running savings, loan and cash balances.", ["period", "member"], (db, f, p) => {
+    let cash = 0, sv = 0, rows = []; const all = live(db).slice().sort(byDate), loanOf = {}, splitOf = {};
+    (db.loans || []).forEach((l) => { loanOf[l.id] = l; });
+    /* how each repayment was shared between interest, penalty and loan principal (the confirmed repayment rule), worked out once per loan */
+    const split = (loan, entryId) => { if (!splitOf[loan.id]) { splitOf[loan.id] = {}; try { L.loanInterestPosition(loan, db, p.to).steps.forEach((x) => { splitOf[loan.id][x.entryId] = x; }); } catch (e) { /* no split available */ } } return splitOf[loan.id][entryId]; };
     /* a financial year is INDEPENDENT: nothing of the year before is listed, and the running savings and cash start from nothing on its first day */
     all.forEach((t) => { const e = L.classifyTransaction(t), before = (p.from && effDate(p, t) < p.from) || (p.fy && p.fyOpened && p.from === p.fyOpened && t.date === p.fyOpened && L.settlesClosingYear(t));
       if (f.memberId && t.memberId === f.memberId && effDate(p, t) <= p.to && !(p.fy && before)) sv += e.savings; if (before) { if (!p.fy) cash += e.cashflow; return; } if (effDate(p, t) > p.to) return; cash += e.cashflow;
       if (f.memberId && t.memberId !== f.memberId) return;
-      rows.push({ savingsAfter: sv, date: kd(t.date), entry: t.id, member: t.memberId ? nm(db, t.memberId) : "Group", type: t.type, details: t.purpose || "", moneyIn: e.cashflow > 0 ? e.cashflow : 0, moneyOut: e.cashflow < 0 ? -e.cashflow : 0, savings: e.savings, loan: e.loan, cash }); });
-    const cols = ["date", "entry", "member", "type", "details", "moneyIn", "moneyOut", "savings", "loan"].concat(f.memberId ? ["savingsAfter"] : ["cash"]);
-    return mk("General Ledger", cols, { date: "Date", entry: "Entry", member: "Member", type: "Type", details: "Details", moneyIn: "Money in (UGX)", moneyOut: "Money out (UGX)", savings: "Savings effect (UGX)", loan: "Loan effect (UGX)", cash: "Cash after (UGX)", savingsAfter: "Member savings after (UGX)" }, rows, { totals: totalsOf(rows, ["moneyIn", "moneyOut", "savings", "loan"]), notes: ["Only approved entries are shown; cancelled entries and entries awaiting approval count nowhere."] }); });
+      const loan = t.loanId ? loanOf[t.loanId] : null, sp = loan && t.type === "Loan Repayment" ? split(loan, t.id) : null; let owed = "";
+      if (loan && ["Loan Disbursement", "Loan Repayment", "Interest", "Penalty"].includes(t.type)) { try { owed = Math.max(0, L.loanOutstanding(loan, db, t.date)); } catch (er) { owed = ""; } }
+      rows.push({ savingsAfter: sv, date: kd(t.date), entry: t.id, member: t.memberId ? nm(db, t.memberId) : "Group", type: t.type, details: t.purpose || "", moneyIn: e.cashflow > 0 ? e.cashflow : 0, moneyOut: e.cashflow < 0 ? -e.cashflow : 0,
+        withdrawal: t.type === "Withdraw" ? Number(t.amount) || 0 : 0, bankCharge: t.type === "Bank Charge" ? Number(t.amount) || 0 : 0,
+        interest: sp ? sp.interest : (t.type === "Interest" ? Number(t.amount) || 0 : 0), principal: sp ? sp.principal : 0, penalty: sp ? sp.penalties : (t.type === "Penalty" ? Number(t.amount) || 0 : 0),
+        savings: e.savings, loan: e.loan, loanAfter: owed, cash }); });
+    const cols = ["date", "entry", "member", "type", "details", "moneyIn", "moneyOut", "withdrawal", "bankCharge", "interest", "principal", "penalty", "savings", "loan", "loanAfter"].concat(f.memberId ? ["savingsAfter"] : ["cash"]);
+    return mk("General Ledger", cols, { date: "Date", entry: "Entry", member: "Member", type: "Type", details: "Details", moneyIn: "Money in (UGX)", moneyOut: "Money out (UGX)", withdrawal: "Withdrawal (UGX)", bankCharge: "Bank charge (UGX)", interest: "Interest (UGX)", principal: "Loan principal (UGX)", penalty: "Penalty (UGX)", savings: "Savings effect (UGX)", loan: "Loan effect (UGX)", loanAfter: "Loan owed after (UGX)", savingsAfter: "Member savings after (UGX)", cash: "Cash after (UGX)" }, rows,
+      { landscape: true, totals: totalsOf(rows, ["moneyIn", "moneyOut", "withdrawal", "bankCharge", "interest", "principal", "penalty", "savings", "loan"]), notes: ["Only approved entries are shown; cancelled entries and entries awaiting approval count nowhere.", "Interest, penalty and loan principal show how each repayment was shared under the confirmed repayment rule. \"Loan owed after\" is what that loan still owed (loan, interest and penalties) on the day of the entry."] }); });
   def("Accounts", "trial", "Trial Balance", "Every account with its debit or credit balance as at the end date. Debits must equal credits.", ["period"], (db, f, p) => {
     const d = upToP(db, p), tx = live(d); let cash = 0, savings = 0, exp = 0, subs = 0, other = 0, ip = 0, princ = 0;
     tx.forEach((t) => { const e = L.classifyTransaction(t); cash += e.cashflow; savings += e.savings; if (t.type === "Expense") exp += Number(t.amount) || 0; if (t.type === "Subscription") subs += Number(t.amount) || 0; if (t.type === "Income") other += Number(t.amount) || 0; });

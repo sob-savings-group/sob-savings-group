@@ -6,7 +6,10 @@
   const api = factory();
   if (typeof module === "object" && module.exports) module.exports = api; else { root.SOB = root.SOB || {}; root.SOB.pdf = api; }
 })(typeof self !== "undefined" ? self : this, function () {
-  const PW = 595.28, PH = 841.89, ML = 34, MR = 34, CW = PW - ML - MR, FOOT_TOP = PH - 70, HDR1 = 98, HDR2 = 56;
+  let PW = 595.28, PH = 841.89, CW = 0, FOOT_TOP = 0; const ML = 34, MR = 34, HDR1 = 98, HDR2 = 56;
+  /* A4 portrait by default; a wide report (the General Ledger) asks for A4 landscape so every column stays readable. */
+  function setPage(landscape) { PW = landscape ? 841.89 : 595.28; PH = landscape ? 595.28 : 841.89; CW = PW - ML - MR; FOOT_TOP = PH - 70; }
+  setPage(false);
   const NAVY = "#14213d", DEEP = "#0f2a56", GOLD = "#b8892b", GREY = "#41506b", HAIR = "#e1e7f2", HEADBG = "#eef2fa", ZEBRA = "#f7f9fd";
   /* Helvetica / Helvetica-Bold advance widths (1/1000 em) for the printable ASCII range, the rest of WinAnsi uses the table below. */
   const REG = [278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556, 1015, 667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 278, 278, 278, 469, 556, 333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556, 556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584];
@@ -303,7 +306,7 @@
   }
 
   /* public: HTML text (the branded page) -> Uint8Array PDF */
-  function fromHTML(html) { const doc = new DOMParser().parseFromString(String(html), "text/html"); return build(doc); }
+  function fromHTML(html) { const doc = new DOMParser().parseFromString(String(html), "text/html"); setPage(!!(doc.body && doc.body.hasAttribute("data-landscape"))); try { return build(doc); } finally { setPage(false); } }
   const fileName = (title, date) => String(title || "SOB").replace(/[–—]/g, "-").replace(/[^A-Za-z0-9()\- ]+/g, " ").replace(/\s+/g, " ").trim().replace(/ /g, "_").slice(0, 90) + (date && !/\d{4}/.test(String(title)) ? "_" + date : "") + ".pdf";
   /* save the file to the device: a normal download, no print dialog (works from a file, a web page, a phone browser) */
   function save(bytes, name) {

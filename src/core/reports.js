@@ -122,7 +122,9 @@
   /* accounting presentation: thousands separators, negatives in brackets and red, positives in the ordinary ink colour */
   const acct = (v) => (isNum(v) && v < 0 ? "(" + fmtCell(-v) + ")" : fmtCell(v));
   const negCls = (v) => (isNum(v) && v < 0 ? " neg" : "");
-  function toPrintHTML(rep, meta) {
+  /* a wide report (the General Ledger) prints on A4 landscape */
+  function toPrintHTML(rep, meta) { const h = toPrintHTML0(rep, meta); return rep.landscape && !rep.blocked ? h.replace(/<body/, "<body data-landscape").replace("</head>", "<style>@page{size:A4 landscape}</style></head>") : h; }
+  function toPrintHTML0(rep, meta) {
     meta = Object.assign({}, meta || {}); if (!meta.period && rep.period) meta.period = rep.period;
     if (rep.blocked) return brandedPage(rep.title, "<p>Blocked: " + esc(rep.reason) + "</p>", meta);
     const numCol = (c) => rep.rows.length > 0 && rep.rows.every((r) => r[c] === "" || r[c] == null || isNum(r[c]));

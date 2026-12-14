@@ -40,6 +40,12 @@ t("the Category filter keeps only entries with that purpose and re-adds the tota
     assert.ok(/<tr class="tot"><td class="">Total<\/td><td class="n">1,250<\/td><\/tr>/.test(html), "totals row");
   });
 }
+t("General Ledger shows withdrawals, bank charges, loan interest and principal, and running balances", () => {
+  const r = RC.run(db, "ledger", {}, today); ["withdrawal", "bankCharge", "interest", "principal", "penalty", "loanAfter", "cash"].forEach((c) => assert.ok(r.columns.includes(c), "column " + c)); assert.strictEqual(r.landscape, true);
+  const reps = r.rows.filter((x) => x.type === "Loan Repayment"); assert.ok(reps.length, "demo data has repayments"); assert.ok(reps.every((x) => x.interest + x.principal + x.penalty === x.moneyIn), "every repayment is split with nothing lost");
+  assert.ok(reps.some((x) => x.interest > 0) || reps.some((x) => x.principal > 0)); assert.ok(reps.every((x) => x.loanAfter !== ""), "loan owed after is shown");
+  assert.strictEqual(r.rows.filter((x) => x.type === "Withdraw").reduce((a, x) => a + x.withdrawal, 0), r.totals.withdrawal);
+  const mem = RC.run(db, "ledger", { memberId: reps[0] && db.transactions.find((x) => x.type === "Loan Repayment").memberId }, today); assert.ok(mem.columns.includes("savingsAfter") && !mem.columns.includes("cash"), "member view keeps the running savings"); });
 console.log(n + " report centre tests passed");
 t("Member Details lists id, name, status, phone and e-mail for each member, is flagged personal, and filters by status and member", () => {
   const c = RC.catalogue().find((x) => x.id === "details"); assert.ok(c && c.personal === true && c.group === "Savings and members");
