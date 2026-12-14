@@ -136,7 +136,7 @@
 
   /* ---------- navigation ---------- */
   /* [key, label, onlyRole, icon, class]  — classes: sec = desktop sidebar only (phones reach it through More), mob = phones only */
-  const NAV_STAFF = [["dash", "Overview", null, "home"], ["members", "Members", null, "users"], ["loans", "Loans", null, "loan"], ["ledger", "Ledger", null, "wallet"], ["subs", "Subscriptions", null, "receipt"], ["fyears", "Financial Years", null, "book"], ["profit", "Profit", null, "chart"], ["shareout", "Share-Out", null, "gift"], ["reserve", "General Reserve", null, "shield"], ["approvals", "Approvals", null, "check"], ["recon", "Reconciliation", null, "shield"], ["audit", "Audit", null, "clock"], ["reports", "Reports", null, "download"], ["airtime", "Airtime", null, "phone"], ["messages", "Messages", "Admin", "bell"], ["reminders", "Loan Reminders", "Admin", "bell"], ["status", "System Status", "Admin", "shield"], ["content", "Content", "Admin", "book"], ["system", "System", "Admin", "sliders"], ["menu", "More", null, "more", "only-mobile tab"]];
+  const NAV_STAFF = [["dash", "Overview", null, "home"], ["members", "Members", null, "users"], ["loans", "Loans", null, "loan"], ["ledger", "Ledger", null, "wallet"], ["subs", "Subscriptions", null, "receipt"], ["fyears", "Financial Years", null, "book"], ["profit", "Profit", null, "chart"], ["shareout", "Share-Out", null, "gift"], ["reserve", "General Reserve", null, "shield"], ["approvals", "Approvals", null, "check"], ["recon", "Reconciliation", null, "shield"], ["audit", "Audit", null, "clock"], ["reports", "Reports", null, "download"], ["forms", "Forms", null, "book"], ["airtime", "Airtime", null, "phone"], ["messages", "Messages", "Admin", "bell"], ["reminders", "Loan Reminders", "Admin", "bell"], ["status", "System Status", "Admin", "shield"], ["content", "Content", "Admin", "book"], ["system", "System", "Admin", "sliders"], ["menu", "More", null, "more", "only-mobile tab"]];
   /* the four tabs on a phone's bottom bar depend on the role: each role sees its own most-used screens first, everything else is under More or Search */
   const PHONE_TABS = { Admin: ["dash", "members", "loans", "ledger"], Chairperson: ["dash", "approvals", "loans", "reports"], Treasurer: ["dash", "ledger", "members", "loans"], Secretary: ["dash", "members", "reports", "ledger"], Committee: ["dash", "reports", "members", "loans"] };
   const phoneTab = (k) => (PHONE_TABS[st.user && st.user.role] || PHONE_TABS.Admin).indexOf(k);
@@ -164,7 +164,7 @@
   window.addEventListener("unhandledrejection", (ev) => safety(ev && ev.reason));
   window.addEventListener("beforeunload", (e) => { if (document.querySelector(".modal-bg form, .modal-bg input[name]")) { e.preventDefault(); e.returnValue = ""; } });
   const MORE_VIEWS = ["more", "mysubs", "myshare", "airtime"];
-  const NAV_GROUP = { dash: "Overview", members: "Members and loans", loans: "Members and loans", ledger: "Accounts", subs: "Accounts", fyears: "Year-end", profit: "Year-end", shareout: "Year-end", reserve: "Year-end", approvals: "Governance", recon: "Governance", audit: "Governance", reports: "Reports", airtime: "Communication", messages: "Communication", reminders: "Communication", system: "System" };
+  const NAV_GROUP = { dash: "Overview", members: "Members and loans", loans: "Members and loans", ledger: "Accounts", subs: "Accounts", fyears: "Year-end", profit: "Year-end", shareout: "Year-end", reserve: "Year-end", approvals: "Governance", recon: "Governance", audit: "Governance", reports: "Reports", forms: "Reports", airtime: "Communication", messages: "Communication", reminders: "Communication", system: "System" };
   function navBadge(k) {
     if (isStaff()) return k === "airtime" ? pendingAirtime() : k === "approvals" ? K.awaiting(st.db) : 0;
     return k === "myguar" ? (st.db.guarantees || []).filter((g) => g.guarantorId === st.user.memberId && g.status === "Requested").length : 0;
@@ -1160,6 +1160,17 @@ add("Pay from savings", G.can(c, "loan.repay") && loan.status === "Active" && !l
   }
 
 
+  /* ---------- OFFICIAL FORMS: blank, ready to print (registration, loan application, guarantor, withdrawal, change of details, receipt) ---------- */
+  function formsView() {
+    const FM = window.SOB.forms, fm = st.forms = st.forms || { member: "" }, list = FM.catalogue(), mem = st.db.members.filter((m) => m.status !== "Inactive").slice().sort((a, b) => (a.id < b.id ? -1 : 1));
+    const pick = h("select", { id: "form-member", "aria-label": "Fill in a member's details", onchange: (e) => { fm.member = e.target.value; } }, h("option", { value: "" }, "Blank form (no name filled in)"), mem.map((m) => h("option", { value: m.id }, m.id + " — " + m.name)));
+    pick.value = fm.member || "";
+    const repOf = (f) => { const m = fm.member && f.needsMember ? st.db.members.find((x) => x.id === fm.member) : null; return { title: f.title, printHTML: (meta) => FM.html(f.id, { member: m ? { id: m.id, name: m.name, phone: m.phone || "" } : null }, meta) }; };
+    return h("div", null,
+      h("div", { class: "panel" }, h("label", { class: "mute", for: "form-member" }, "Fill in a member's name, SOB ID and phone on the forms that need one (optional)"), pick),
+      h("div", { class: "grid" }, list.map((f) => h("div", { class: "panel", "data-form": f.id }, h("b", null, f.title), h("p", { class: "mute" }, f.note),
+        h("div", { class: "row" }, h("button", { class: "primary", id: "frm-dl-" + f.id, onclick: () => downloadReport(repOf(f), f.title) }, "Download PDF"), h("button", { id: "frm-wa-" + f.id, onclick: () => shareReport(repOf(f), f.title) }, "Share on WhatsApp"), h("button", { id: "frm-pr-" + f.id, onclick: () => printReport(repOf(f), f.title) }, "Print"))))));
+  }
   /* ---------- loan reminders: WhatsApp, officer-sent (Super Admin) ----------
      Every figure comes from the live ledger through the engine's own loan functions (core/reminders.js -> core/ledger.js); nothing is typed or stored in a template.
      The server prepares and records each message at the moment you press the button; this screen only displays. Opening WhatsApp is NOT recorded as delivery. */
@@ -1482,7 +1493,7 @@ add("Pay from savings", G.can(c, "loan.repay") && loan.status === "Active" && !l
       h("h2", { class: "sec" }, "Every movement"),
       Table([{ label: "Date", render: (e) => D.toDisplay(e.date) }, { label: "Movement", key: "kind" }, { label: "Amount", num: 1, render: (e) => num(e.amount) }, { label: "Approved by", render: (e) => e.authorisedBy || "" }, { label: "Evidence", key: "evidence" }, { label: "Reason", key: "reason" }], stmt.entries));
   }
-  const VIEWS = { menu: menuScreen, fyears: fyearsView, reminders: remindersView, reserve: reserveView, status: statusView, content: GR.staffView, grow: GR.memberView, profit, approvals, airtime, messages, system, dash: dashboard, members, loans, ledger, subs, shareout, reports, recon, audit, home: MV.home, savings: MV.savings, myloans: MV.loans, myguar: MV.guarantees, more: MV.more, mysubs: MV.subs, myshare: MV.share };
+  const VIEWS = { menu: menuScreen, forms: formsView, fyears: fyearsView, reminders: remindersView, reserve: reserveView, status: statusView, content: GR.staffView, grow: GR.memberView, profit, approvals, airtime, messages, system, dash: dashboard, members, loans, ledger, subs, shareout, reports, recon, audit, home: MV.home, savings: MV.savings, myloans: MV.loans, myguar: MV.guarantees, more: MV.more, mysubs: MV.subs, myshare: MV.share };
 
   /* ---------- boot ---------- */
   const paintConn = (r) => { const cs = document.getElementById("conn-status"); if (!cs || !r) return; cs.className = "hint"; const ab = String(CFG.build || "").slice(0, 6), sb = String(r.build || "").slice(0, 6);
