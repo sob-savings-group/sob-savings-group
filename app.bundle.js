@@ -4698,7 +4698,9 @@
   /* accounting presentation: thousands separators, negatives in brackets and red, positives in the ordinary ink colour */
   const acct = (v) => (isNum(v) && v < 0 ? "(" + fmtCell(-v) + ")" : fmtCell(v));
   const negCls = (v) => (isNum(v) && v < 0 ? " neg" : "");
-  function toPrintHTML(rep, meta) {
+  /* a wide report (the General Ledger) prints on A4 landscape */
+  function toPrintHTML(rep, meta) { const h = toPrintHTML0(rep, meta); return rep.landscape && !rep.blocked ? h.replace(/<body/, "<body data-landscape").replace("</head>", "<style>@page{size:A4 landscape}</style></head>") : h; }
+  function toPrintHTML0(rep, meta) {
     meta = Object.assign({}, meta || {}); if (!meta.period && rep.period) meta.period = rep.period;
     if (rep.blocked) return brandedPage(rep.title, "<p>Blocked: " + esc(rep.reason) + "</p>", meta);
     const numCol = (c) => rep.rows.length > 0 && rep.rows.every((r) => r[c] === "" || r[c] == null || isNum(r[c]));
@@ -5179,15 +5181,24 @@
     Object.keys(out).sort().forEach((k) => { run -= out[k]; rows.push({ line: k, moneyIn: 0, moneyOut: out[k], balance: run }); });
     rows.push({ line: "Cash at the end", moneyIn: sum(rows, "moneyIn"), moneyOut: sum(rows, "moneyOut"), balance: run });
     return mk("Cash Position", ["line", "moneyIn", "moneyOut", "balance"], { line: "Line", moneyIn: "Money in (UGX)", moneyOut: "Money out (UGX)", balance: "Cash (UGX)" }, rows, { totals: { cashAtTheStart: open, cashAtTheEnd: run } }); });
-  def("Accounts", "ledger", "General Ledger", "Every entry in date order, with the effect on cash, savings and loans.", ["period", "member"], (db, f, p) => {
-    let cash = 0, sv = 0, rows = []; const all = live(db).slice().sort(byDate);
+  def("Accounts", "ledger", "General Ledger", "Every entry in date order: money in and out, withdrawals, bank charges, loan interest and principal, with the running savings, loan and cash balances.", ["period", "member"], (db, f, p) => {
+    let cash = 0, sv = 0, rows = []; const all = live(db).slice().sort(byDate), loanOf = {}, splitOf = {};
+    (db.loans || []).forEach((l) => { loanOf[l.id] = l; });
+    /* how each repayment was shared between interest, penalty and loan principal (the confirmed repayment rule), worked out once per loan */
+    const split = (loan, entryId) => { if (!splitOf[loan.id]) { splitOf[loan.id] = {}; try { L.loanInterestPosition(loan, db, p.to).steps.forEach((x) => { splitOf[loan.id][x.entryId] = x; }); } catch (e) { /* no split available */ } } return splitOf[loan.id][entryId]; };
     /* a financial year is INDEPENDENT: nothing of the year before is listed, and the running savings and cash start from nothing on its first day */
     all.forEach((t) => { const e = L.classifyTransaction(t), before = (p.from && effDate(p, t) < p.from) || (p.fy && p.fyOpened && p.from === p.fyOpened && t.date === p.fyOpened && L.settlesClosingYear(t));
       if (f.memberId && t.memberId === f.memberId && effDate(p, t) <= p.to && !(p.fy && before)) sv += e.savings; if (before) { if (!p.fy) cash += e.cashflow; return; } if (effDate(p, t) > p.to) return; cash += e.cashflow;
       if (f.memberId && t.memberId !== f.memberId) return;
-      rows.push({ savingsAfter: sv, date: kd(t.date), entry: t.id, member: t.memberId ? nm(db, t.memberId) : "Group", type: t.type, details: t.purpose || "", moneyIn: e.cashflow > 0 ? e.cashflow : 0, moneyOut: e.cashflow < 0 ? -e.cashflow : 0, savings: e.savings, loan: e.loan, cash }); });
-    const cols = ["date", "entry", "member", "type", "details", "moneyIn", "moneyOut", "savings", "loan"].concat(f.memberId ? ["savingsAfter"] : ["cash"]);
-    return mk("General Ledger", cols, { date: "Date", entry: "Entry", member: "Member", type: "Type", details: "Details", moneyIn: "Money in (UGX)", moneyOut: "Money out (UGX)", savings: "Savings effect (UGX)", loan: "Loan effect (UGX)", cash: "Cash after (UGX)", savingsAfter: "Member savings after (UGX)" }, rows, { totals: totalsOf(rows, ["moneyIn", "moneyOut", "savings", "loan"]), notes: ["Only approved entries are shown; cancelled entries and entries awaiting approval count nowhere."] }); });
+      const loan = t.loanId ? loanOf[t.loanId] : null, sp = loan && t.type === "Loan Repayment" ? split(loan, t.id) : null; let owed = "";
+      if (loan && ["Loan Disbursement", "Loan Repayment", "Interest", "Penalty"].includes(t.type)) { try { owed = Math.max(0, L.loanOutstanding(loan, db, t.date)); } catch (er) { owed = ""; } }
+      rows.push({ savingsAfter: sv, date: kd(t.date), entry: t.id, member: t.memberId ? nm(db, t.memberId) : "Group", type: t.type, details: t.purpose || "", moneyIn: e.cashflow > 0 ? e.cashflow : 0, moneyOut: e.cashflow < 0 ? -e.cashflow : 0,
+        withdrawal: t.type === "Withdraw" ? Number(t.amount) || 0 : 0, bankCharge: t.type === "Bank Charge" ? Number(t.amount) || 0 : 0,
+        interest: sp ? sp.interest : (t.type === "Interest" ? Number(t.amount) || 0 : 0), principal: sp ? sp.principal : 0, penalty: sp ? sp.penalties : (t.type === "Penalty" ? Number(t.amount) || 0 : 0),
+        savings: e.savings, loan: e.loan, loanAfter: owed, cash }); });
+    const cols = ["date", "entry", "member", "type", "details", "moneyIn", "moneyOut", "withdrawal", "bankCharge", "interest", "principal", "penalty", "savings", "loan", "loanAfter"].concat(f.memberId ? ["savingsAfter"] : ["cash"]);
+    return mk("General Ledger", cols, { date: "Date", entry: "Entry", member: "Member", type: "Type", details: "Details", moneyIn: "Money in (UGX)", moneyOut: "Money out (UGX)", withdrawal: "Withdrawal (UGX)", bankCharge: "Bank charge (UGX)", interest: "Interest (UGX)", principal: "Loan principal (UGX)", penalty: "Penalty (UGX)", savings: "Savings effect (UGX)", loan: "Loan effect (UGX)", loanAfter: "Loan owed after (UGX)", savingsAfter: "Member savings after (UGX)", cash: "Cash after (UGX)" }, rows,
+      { landscape: true, totals: totalsOf(rows, ["moneyIn", "moneyOut", "withdrawal", "bankCharge", "interest", "principal", "penalty", "savings", "loan"]), notes: ["Only approved entries are shown; cancelled entries and entries awaiting approval count nowhere.", "Interest, penalty and loan principal show how each repayment was shared under the confirmed repayment rule. \"Loan owed after\" is what that loan still owed (loan, interest and penalties) on the day of the entry."] }); });
   def("Accounts", "trial", "Trial Balance", "Every account with its debit or credit balance as at the end date. Debits must equal credits.", ["period"], (db, f, p) => {
     const d = upToP(db, p), tx = live(d); let cash = 0, savings = 0, exp = 0, subs = 0, other = 0, ip = 0, princ = 0;
     tx.forEach((t) => { const e = L.classifyTransaction(t); cash += e.cashflow; savings += e.savings; if (t.type === "Expense") exp += Number(t.amount) || 0; if (t.type === "Subscription") subs += Number(t.amount) || 0; if (t.type === "Income") other += Number(t.amount) || 0; });
@@ -5527,7 +5538,10 @@
   const api = factory();
   if (typeof module === "object" && module.exports) module.exports = api; else { root.SOB = root.SOB || {}; root.SOB.pdf = api; }
 })(typeof self !== "undefined" ? self : this, function () {
-  const PW = 595.28, PH = 841.89, ML = 34, MR = 34, CW = PW - ML - MR, FOOT_TOP = PH - 70, HDR1 = 98, HDR2 = 56;
+  let PW = 595.28, PH = 841.89, CW = 0, FOOT_TOP = 0; const ML = 34, MR = 34, HDR1 = 98, HDR2 = 56;
+  /* A4 portrait by default; a wide report (the General Ledger) asks for A4 landscape so every column stays readable. */
+  function setPage(landscape) { PW = landscape ? 841.89 : 595.28; PH = landscape ? 595.28 : 841.89; CW = PW - ML - MR; FOOT_TOP = PH - 70; }
+  setPage(false);
   const NAVY = "#14213d", DEEP = "#0f2a56", GOLD = "#b8892b", GREY = "#41506b", HAIR = "#e1e7f2", HEADBG = "#eef2fa", ZEBRA = "#f7f9fd";
   /* Helvetica / Helvetica-Bold advance widths (1/1000 em) for the printable ASCII range, the rest of WinAnsi uses the table below. */
   const REG = [278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556, 1015, 667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 278, 278, 278, 469, 556, 333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556, 556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584];
@@ -5824,7 +5838,7 @@
   }
 
   /* public: HTML text (the branded page) -> Uint8Array PDF */
-  function fromHTML(html) { const doc = new DOMParser().parseFromString(String(html), "text/html"); return build(doc); }
+  function fromHTML(html) { const doc = new DOMParser().parseFromString(String(html), "text/html"); setPage(!!(doc.body && doc.body.hasAttribute("data-landscape"))); try { return build(doc); } finally { setPage(false); } }
   const fileName = (title, date) => String(title || "SOB").replace(/[–—]/g, "-").replace(/[^A-Za-z0-9()\- ]+/g, " ").replace(/\s+/g, " ").trim().replace(/ /g, "_").slice(0, 90) + (date && !/\d{4}/.test(String(title)) ? "_" + date : "") + ".pdf";
   /* save the file to the device: a normal download, no print dialog (works from a file, a web page, a phone browser) */
   function save(bytes, name) {
